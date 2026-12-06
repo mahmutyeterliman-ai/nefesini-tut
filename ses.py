@@ -96,7 +96,8 @@ def isle(ham, cikti, duygu, cumle, ekstra_pad=0.0):
 
 
 def sahne_ses(sh, tmp, i):
-    """Bir sahneyi cumle cumle uretip duyguyla isler, tek wav'a birlestirir."""
+    """Bir sahneyi cumle cumle uretip duyguyla isler, tek wav'a birlestirir.
+    Donus: (sahne wav, [(cumle, sure_sn), ...]) -- cumle sureleri gorsel-ses senkronu icin kullanilir."""
     duygu = sh.get("duygu", "sakin")
     cumleler = cumlelere_bol(sh["anlatim"])
     parcalar = []
@@ -105,6 +106,7 @@ def sahne_ses(sh, tmp, i):
         sentezle(c, ham)
         isle(ham, son, duygu, c, ekstra_pad=0.2 if j == len(cumleler) - 1 else 0.0)
         parcalar.append(son)
+    cumle_sureleri = [(c, sure(p)) for c, p in zip(cumleler, parcalar)]
     hedef = tmp / f"s{i:03d}.wav"
     if len(parcalar) == 1:
         parcalar[0].replace(hedef)
@@ -112,7 +114,7 @@ def sahne_ses(sh, tmp, i):
         liste = tmp / f"l{i:03d}.txt"
         liste.write_text("".join(f"file '{p.resolve()}'\n" for p in parcalar), encoding="utf-8")
         calistir(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(liste), "-c", "copy", str(hedef)])
-    return hedef
+    return hedef, cumle_sureleri
 
 
 def uret():
@@ -120,14 +122,16 @@ def uret():
     sahneler = s["sahneler"]
     tmp = OUT / "ses_tmp"; tmp.mkdir(exist_ok=True)
     log(f"[ses] motor: yazgi-tts-1 (yerel, ucretsiz, kotasiz) | ses: {SES} | duygu: cumle bazli prozodi")
-    parcalar, sureler = [], []
+    parcalar, sureler, cumle_s = [], [], []
     for i, sh in enumerate(sahneler, 1):
-        wav = sahne_ses(sh, tmp, i)
+        wav, cs = sahne_ses(sh, tmp, i)
         parcalar.append(wav); sureler.append(sure(wav))
+        cumle_s += [{"sahne": i, "metin": m, "sure": round(d, 3)} for m, d in cs]
         if i % 10 == 0:
             log(f"[ses] {i}/{len(sahneler)}")
     liste = tmp / "liste.txt"
     liste.write_text("".join(f"file '{p.resolve()}'\n" for p in parcalar), encoding="utf-8")
     calistir(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(liste), "-c", "copy", str(OUT / "ses.wav")])
     yaz(OUT / "sureler.json", sureler)
+    yaz(OUT / "cumle_sureler.json", cumle_s)  # her cumlenin kesin suresi: storyboard.cizelge_yap() bununla gorsel zamanlar
     log(f"[ses] toplam {sum(sureler)/60:.1f} dk")
