@@ -48,7 +48,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
           python -m pip install --upgrade pip
-          python -m pip install requests pillow google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2 soundfile numpy
+          python -m pip install requests pillow google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2 soundfile numpy huggingface_hub
           python -m pip install "yazgi-tts[hub] @ https://huggingface.co/erkamk/yazgi-tts-1/resolve/main/dist/yazgi_tts-0.1.0-py3-none-any.whl"
 
       - name: Ses modeli onbellegi
