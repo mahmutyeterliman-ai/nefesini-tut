@@ -13,8 +13,22 @@ def pencere_kacti():
     return False
 
 
+def icerik_uret():
+    """1. adim: Gemini ile konu+senaryo. Gemini coker (503/zaman asimi) ise yedek havuza gec."""
+    try:
+        zombi_icerik.uret()
+    except (Exception, SystemExit) as e:
+        log("[icerik] Gemini basarisiz:", str(e)[:200])
+        yedek = getattr(zombi_icerik, "yedek_uret", None)
+        if yedek is None:
+            log("[icerik] yedek_uret() tanimli degil, video uretilemedi. Isi sonra tekrar calistir.")
+            raise SystemExit(1)
+        log("[icerik] yedek konu/senaryo havuzuna geciliyor")
+        yedek()
+
+
 def main():
-    adimlar = [("1/5 Bugunun konusu + senaryo", zombi_icerik.uret), ("2/5 Seslendirme (duygulu)", ses.uret),
+    adimlar = [("1/5 Bugunun konusu + senaryo", icerik_uret), ("2/5 Seslendirme (duygulu)", ses.uret),
                ("3/5 Gorseller", gorsel_uret.uret), ("4/5 Montaj", video_yap.uret), ("5/5 Kapak", kapak.uret)]
     for ad, f in adimlar:
         if pencere_kacti():
