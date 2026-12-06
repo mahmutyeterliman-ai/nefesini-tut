@@ -6,6 +6,7 @@ from ortak import *
 GK = os.environ.get("GEMINI_API_KEY", "")
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 _model = os.environ.get("GEMINI_MODEL", "")
+GEMINI_SURE = int(os.environ.get("GEMINI_SURE", "300"))  # tek bir gemini() cagrisi icin toplam saniye siniri
 
 DUYGULAR = ["sakin", "korku", "gerilim", "huzun", "umut", "heyecan", "saskinlik", "kararlilik", "espri"]
 
@@ -38,7 +39,7 @@ KURALLAR = """- Dil: Turkce, konusma diliyle, kisa ve vurucu cumleler; seslendir
 
 
 def model_listesi():
-    """Uygun Gemini flash modelleri, en yeniden eskiye (en fazla 3). GEMINI_MODEL verilirse basa konur."""
+    """Uygun Gemini flash modelleri, en yeniden eskiye (en fazla 5). GEMINI_MODEL verilirse basa konur."""
     r = requests.get(f"{BASE}/models", params={"pageSize": 200, "key": GK}, timeout=60)
     r.raise_for_status()
     l = [m["name"].split("/")[-1] for m in r.json().get("models", [])
@@ -48,7 +49,7 @@ def model_listesi():
     if not l:
         raise SystemExit("Uygun Gemini modeli bulunamadi (anahtari kontrol et).")
     l.sort(key=lambda n: float(re.search(r"gemini-([\d.]+)", n).group(1)) * 10 - (3 if re.search("preview|exp", n) else 0), reverse=True)
-    l = l[:3]
+    l = l[:5]
     if _model and _model not in l:
         l.insert(0, _model)
     return l
@@ -67,25 +68,31 @@ def _normalize(j, anahtar=None):
 _modeller, _idx = [], 0
 
 
-def gemini(prompt, deneme=8):
-    """Model zaman asimina ugrarsa, kota dolarsa ya da bulunamazsa siradaki modele gecer; calisan model sonraki cagrilarda da kullanilir."""
+def gemini(prompt, deneme=14):
+    """Model yogunsa (503/500), kota dolarsa (429), zaman asimina ugrarsa ya da bulunamazsa HEMEN siradaki modele gecer.
+    Calisan model sonraki cagrilarda da kullanilir. Toplam GEMINI_SURE saniyeyi asarsa vazgecer."""
     global _idx
+    bitis = time.time() + GEMINI_SURE
     if not _modeller:
         _modeller.extend(model_listesi()); log("Gemini modelleri (sirayla denenir):", ", ".join(_modeller))
     govde = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.95}}
     son = None
     for i in range(deneme):
+        kalan = bitis - time.time()
+        if kalan <= 5:
+            son = son or "sure doldu"
+            break
         m = _modeller[_idx % len(_modeller)]
         try:
-            r = requests.post(f"{BASE}/models/{m}:generateContent", params={"key": GK}, json=govde, timeout=150)
+            r = requests.post(f"{BASE}/models/{m}:generateContent", params={"key": GK}, json=govde, timeout=min(90, kalan))
             if r.status_code == 404:
                 son = f"{m}: HTTP 404"; _idx += 1; log(f"   [{m}] bulunamadi, siradaki model"); continue
             if r.status_code in (429, 500, 503):
                 son = f"{m}: HTTP {r.status_code}"
-                bekle = min(20 * (i + 1), 90) if r.status_code == 429 else min(10 * (i + 1), 60)
-                log(f"   [{m}] HTTP {r.status_code}, {bekle}s bekleniyor")
-                if i >= 1:
-                    _idx += 1
+                bekle = min(15 * (i + 1), 60) if r.status_code == 429 else min(5 * (i + 1), 30)
+                bekle = max(0, min(bekle, bitis - time.time() - 5))
+                _idx += 1
+                log(f"   [{m}] HTTP {r.status_code}, {int(bekle)}s bekleniyor, siradaki model: {_modeller[_idx % len(_modeller)]}")
                 time.sleep(bekle); continue
             r.raise_for_status()
             t = r.json()["candidates"][0]["content"]["parts"][0]["text"]
@@ -94,7 +101,7 @@ def gemini(prompt, deneme=8):
             son = f"{m}: zaman asimi"; _idx += 1; log(f"   [{m}] zaman asimi, siradaki model deneniyor")
         except Exception as e:
             son = f"{m}: {e}"; time.sleep(5)
-    raise SystemExit(f"Gemini basarisiz: {son}")
+    raise SystemExit(f"Gemini basarisiz ({GEMINI_SURE}s sinir): {son}")
 
 
 def gun_araliklari(n):
@@ -133,7 +140,7 @@ def konu_bul(haf):
         havuz = [m for m in MEKANLAR if not any(_norm(m) in u or (u and u in _norm(m)) for u in kullanilan)]
         ilham = ", ".join(random.sample(havuz, min(6, len(havuz)))) if havuz else "(havuz bitti, tamamen kendi yaraticiligini kullan: dunyada hayatta kalinabilecek ilginc, gorsel olarak cesitli, daha once kullanilmamis bir yer bul)"
         k = _normalize(gemini(f"""Sen, '{CFG['kanal_adi']}' adli, '30 gun zombi salginda hayatta kalabilir misin?' temali bir YouTube cizgi film kanalinin yaratici yonetmenisin. Kanal HER GUN yeni, bagimsiz bir video yayinlar. Bugunun videosu icin YENI bir konu bul.
-Format ornekleri (kopyalama, sadece ruhunu al): '30 Gun Karavanda Zombi Salginindan Hayatta Kalabilir misin?', 'Ormanin Ortasinda 30 Gun: Zombi Salgininda Doga Seni Kurtarir mi?', '30 Gun Apartmanda Mahsur Kaldin: Zombi Salgini'.
+Format ornekleri (kopyalama, sadece ruhunu al): '30 Gun Karavanda Zombi Salgininden Hayatta Kalabilir misin?', 'Ormanin Ortasinda 30 Gun: Zombi Salgininda Doga Seni Kurtarir mi?', '30 Gun Apartmanda Mahsur Kaldin: Zombi Salgini'.
 DAHA ONCE ISLENEN KONULAR (bunlara benzeyen mekan/fikir YASAK):
 {yasak}
 Son kahramanlarin gorunumleri (yeni kahraman bunlardan GORSEL olarak belirgin sekilde farkli olsun: farkli sapka/sac rengi, kiyafet rengi, aksesuar):
