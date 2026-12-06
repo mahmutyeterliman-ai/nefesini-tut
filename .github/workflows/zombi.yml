@@ -1,69 +1,101 @@
 name: Nefesini Tut - Gunluk Video
+
 on:
-  schedule:
-    - cron: "0 11 * * *"
-    - cron: "0 15 * * *"
   workflow_dispatch:
     inputs:
       yukle:
-        description: "YouTube'a yukle"
+        description: "YouTube'a yuklensin mi? (ilk testte hayir)"
         type: choice
         options: ["hayir", "evet"]
         default: "hayir"
       zorla:
-        description: "Kapi kontrolunu atla"
+        description: "Bugun zaten yuklenmis olsa da / saat gecmis olsa da yine de calistir (sadece yukle=evet icin)"
         type: choice
         options: ["hayir", "evet"]
         default: "hayir"
+  schedule:
+    - cron: '0 11 * * *'
+    - cron: '0 15 * * *'
 
 permissions:
   contents: write
 
 concurrency:
-  group: nefesini-tut
+  group: hayatta-kal-video
   cancel-in-progress: false
 
 jobs:
-  video:
+  uret:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
+      TZ: Europe/Istanbul
       YUKLE: ${{ inputs.yukle || 'evet' }}
       ZORLA: ${{ inputs.zorla || 'hayir' }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+
+      - name: Kapi kontrolu (bugun yuklendi mi? yayin penceresi kacar mi?)
+        run: python kapi.py
+
       - name: Paketleri kur
+        if: env.DEVAM == 'evet'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
-          pip install requests pillow soundfile google-api-python-client google-auth google-auth-oauthlib yazgi-tts
-      - name: YouTube token
+          python -m pip install --upgrade pip
+          python -m pip install requests pillow google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2 soundfile numpy
+          python -m pip install "yazgi-tts[hub] @ https://huggingface.co/erkamk/yazgi-tts-1/resolve/main/dist/yazgi_tts-0.1.0-py3-none-any.whl"
+
+      - name: Ses modeli onbellegi
+        if: env.DEVAM == 'evet'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: yazgi-tts-1-v1
+
+      - name: YouTube token (sadece yukleme modunda)
+        if: env.DEVAM == 'evet' && env.YUKLE == 'evet'
         env:
           TOKEN_JSON: ${{ secrets.TOKEN_JSON }}
-        run: printf '%s' "$TOKEN_JSON" > token.json
-      - name: Kapi kontrolu
-        run: python kapi.py
+        run: |
+          if [ -z "$TOKEN_JSON" ]; then echo "TOKEN_JSON secret eksik"; exit 1; fi
+          printf '%s' "$TOKEN_JSON" > token.json
+
       - name: Video uret
         if: env.DEVAM == 'evet'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python zombi_video.py
-      - name: Hafizayi kaydet
-        if: env.DEVAM == 'evet' && env.YUKLE == 'evet'
-        run: |
-          git config user.name "github-actions"
-          git config user.email "actions@github.com"
-          git add zombi_hafiza.json
-          git diff --cached --quiet || (git commit -m "hafiza guncellendi" && git push)
-      - name: Videoyu sakla
-        if: env.DEVAM == 'evet'
+
+      - name: Sonucu sakla
+        if: always() && env.DEVAM == 'evet'
         uses: actions/upload-artifact@v4
         with:
           name: zombi-video
-          path: cikti/
+          path: |
+            cikti/video.mp4
+            cikti/kapak.jpg
+            cikti/short.mp4
+            cikti/senaryo.json
+            cikti/altyazi.srt
           retention-days: 3
+
+      - name: Hafizayi kaydet
+        if: always() && env.DEVAM == 'evet'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add zombi_hafiza.json 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Otomatik: konu hafizasi guncellendi"
+            git pull --rebase
+            git push
+          fi
