@@ -1,0 +1,69 @@
+name: Nefesini Tut - Gunluk Video
+on:
+  schedule:
+    - cron: "0 11 * * *"
+    - cron: "0 15 * * *"
+  workflow_dispatch:
+    inputs:
+      yukle:
+        description: "YouTube'a yukle"
+        type: choice
+        options: ["hayir", "evet"]
+        default: "hayir"
+      zorla:
+        description: "Kapi kontrolunu atla"
+        type: choice
+        options: ["hayir", "evet"]
+        default: "hayir"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nefesini-tut
+  cancel-in-progress: false
+
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      YUKLE: ${{ inputs.yukle || 'evet' }}
+      ZORLA: ${{ inputs.zorla || 'hayir' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Paketleri kur
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install requests pillow soundfile google-api-python-client google-auth google-auth-oauthlib yazgi-tts
+      - name: YouTube token
+        env:
+          TOKEN_JSON: ${{ secrets.TOKEN_JSON }}
+        run: printf '%s' "$TOKEN_JSON" > token.json
+      - name: Kapi kontrolu
+        run: python kapi.py
+      - name: Video uret
+        if: env.DEVAM == 'evet'
+        run: python zombi_video.py
+      - name: Hafizayi kaydet
+        if: env.DEVAM == 'evet' && env.YUKLE == 'evet'
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add zombi_hafiza.json
+          git diff --cached --quiet || (git commit -m "hafiza guncellendi" && git push)
+      - name: Videoyu sakla
+        if: env.DEVAM == 'evet'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zombi-video
+          path: cikti/
+          retention-days: 3
