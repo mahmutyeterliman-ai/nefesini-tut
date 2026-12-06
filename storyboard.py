@@ -100,11 +100,12 @@ Sahne ipuclari (genel baglam, cumle bundan farkli bir an olabilir):
 {ipucu}
 Bir onceki cekim: {onceki}
 Kurallar:
+- GORSEL GUVENLIGI (cok onemli, gorsel uretici bu kelimelere takiliyor): 'eylem', 'mekan' ve 'esya' alanlarinda KAN, YARA, KESIK, CESET, OLU BEDEN, ISIRIK, KOPMUS UZUV, ic organ, silahla siddet, iskence gibi seyler ASLA yazma. Zombiler isirmaz, parcalamaz, kimseyi yaralamaz; sadece yaklasir, kapiyi zorlar, kovalar, uzanir. Cumle siddet iceriyorsa bile kareyi korkmus yuz ifadesi, golge, siluet, karanlik, mesafe ve kapali kapi gibi dolayli yollarla goster. Korkuyu ISIK ve ATMOSFERLE ver, gore ile degil. Karakter yaralandiysa sadece yorgun/aci ceken yuz ifadesini goster, yarayi ya da kani gosterme.
 - 'eylem': INGILIZCE, tek karenin somut tarifi: kim ne yapiyor, hangi nesne nerede, zombiler kac tane ve nerede, yuz ifadesi. En fazla 35 kelime. Karakterin kiyafetini/gorunumunu YAZMA.
 - Her cumle bir oncekinden FARKLI bir an olsun, ayni kareyi tekrar etme. Cumle ic ses/dusunce/soru ise karakterin o anki yuz ifadesini ya da baktigi seyi goster.
 - 'mekan': INGILIZCE kisa mekan tarifi (ornek: 'dim apartment hallway', 'rocky beach at night'). Hikaye baska yere gectiyse mekan degissin; ayni yerdeysek ayni mekani AYNEN yaz.
 - 'kamera': sadece su kodlardan biri: yakin (yuz yakin plan), genis (genis aci), pov (karakterin gozunden), omuz (omuz ustu), alt (alt aci), ust (kus bakisi), orta (orta plan), detay (nesne yakin plani), takip (kosu/kacis takibi). Ardisik cumlelerde ayni kamerayi kullanma.
-- 'karakterler': karede gorunen karakter adlari (sadece listeden). 'zombi': karede zombi varsa true. 'esya': INGILIZCE, karakterin elindeki onemli esya / yara durumu (yoksa "").
+- 'karakterler': karede gorunen karakter adlari (sadece listeden). 'zombi': karede zombi varsa true. 'esya': INGILIZCE, karakterin elindeki onemli esya (yoksa ""). Yara, kan ya da sakatlik yazma.
 Cumleler (no| sahne | metin):
 {satirlar}
 SADECE su JSON'u dondur: {{"cekimler":[{{"no":1,"mekan":"","kamera":"orta","eylem":"","karakterler":[""],"zombi":false,"esya":""}}]}}"""
