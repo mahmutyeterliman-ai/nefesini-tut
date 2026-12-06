@@ -1,9 +1,10 @@
 """Shorts tanitim videosu: uzun video yuklendikten sonra, o videonun en carpici (finali bozmayan) sahnelerinden
-15-20 saniyelik DIKEY (1080x1920) bir tanitim uretir. Ekranda kanca yazisi, buyuk altyazi ve 'TAM VIDEO KANALDA' kapanisi olur."""
+15-20 saniyelik DIKEY (1080x1920) bir tanitim uretir. Ekranda kanca yazisi, buyuk altyazi ve 'TAM VIDEO KANALDA' kapanisi olur.
+Goruntu cekim bazlidir: her cumle icin o cumlenin kendi gorseli gosterilir (ses-goruntu uyumu)."""
 import math, shutil
 from PIL import Image, ImageFilter
 from ortak import *
-import zombi_icerik
+import zombi_icerik, storyboard
 
 FPS, SW, SH = 25, 1080, 1920
 HEDEF_MIN, HEDEF_MAX = 15.0, 20.0
@@ -127,27 +128,40 @@ def uret():
     log(f"[shorts] sahneler {[i for i, _ in parcalar]}, {toplam:.1f} sn | kanca: {plan.get('kanca')}")
     tmp = OUT / "shorts_tmp"; tmp.mkdir(exist_ok=True)
     klipler, sesler, olaylar, t0 = [], [], [], 0.0
+    cz = storyboard.cizelge_oku()  # her cumle/olay icin ayri gorsel: Shorts'ta da goruntu, o an okunan cumleyle ayni olsun
+    kare_say, gecen, vk = 0, 0.0, 0
     for k, (i, d) in enumerate(parcalar):
-        N = max(1, round(d * FPS)); d = N / FPS
-        dikey_kare(OUT / "gorseller" / f"g_{i:03d}.jpg", tmp / "kare.jpg")
-        z = "min(zoom+0.0007,1.12)" if k % 2 == 0 else "if(eq(on,1),1.12,max(zoom-0.0007,1.0))"
-        klip = tmp / f"v{k}.mp4"
-        calistir(["ffmpeg", "-y", "-i", str(tmp / "kare.jpg"), "-vf",
-                  f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={N}:s={SW}x{SH}:fps={FPS},format=yuv420p",
-                  "-frames:v", str(N), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-an", str(klip)])
-        klipler.append(klip)
         son = k == len(parcalar) - 1
         wav = tmp / f"a{k}.wav"
         af = f"afade=t=out:st={max(0, d - 0.3):.2f}:d=0.3" if son else "anull"
         calistir(["ffmpeg", "-y", "-ss", f"{bas[i - 1]:.3f}", "-t", f"{d:.3f}", "-i", str(OUT / "ses.wav"), "-af", af,
                   "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(wav)])
         sesler.append(wav)
-        w = s["sahneler"][i - 1]["anlatim"].split(); gruplar = [w[j:j + 4] for j in range(0, len(w), 4)]
-        konus, t = max(0.5, d - 0.3), t0
-        for g in gruplar:
-            dd = konus * len(g) / len(w)
-            olaylar.append(f"Dialogue: 1,{zaman(t)},{zaman(t + dd)},Alt,,0,0,0,,{' '.join(g)}"); t += dd
-        t0 += d
+        # bu sahnenin cekimleri (gorsel, sure, metin); secilen sure d'yi asmaz
+        birim, kalan = [], d
+        for c in storyboard.sahne_cekimleri(cz, i):
+            dd = min(c["sure"], kalan)
+            if dd >= 0.3:
+                birim.append((OUT / "gorseller" / c["gorsel"], dd, c["metin"])); kalan -= dd
+        if not birim:
+            birim = [(OUT / "gorseller" / f"g_{i:03d}.jpg", d, s["sahneler"][i - 1]["anlatim"])]
+        elif kalan > 0.05:  # yuvarlama artigi: son cekime eklenir
+            y, dd, m = birim[-1]; birim[-1] = (y, dd + kalan, m)
+        for yol, dd, metin in birim:
+            gecen += dd; N = max(1, round(gecen * FPS) - kare_say); kare_say += N
+            dikey_kare(yol, tmp / "kare.jpg")
+            z = "min(zoom+0.0007,1.12)" if vk % 2 == 0 else "if(eq(on,1),1.12,max(zoom-0.0007,1.0))"
+            klip = tmp / f"v{vk}.mp4"; vk += 1
+            calistir(["ffmpeg", "-y", "-i", str(tmp / "kare.jpg"), "-vf",
+                      f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={N}:s={SW}x{SH}:fps={FPS},format=yuv420p",
+                      "-frames:v", str(N), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-an", str(klip)])
+            klipler.append(klip)
+            w = metin.split(); gruplar = [w[j:j + 4] for j in range(0, len(w), 4)]
+            konus, t = max(0.5, dd - 0.3), t0
+            for g in gruplar:
+                dg = konus * len(g) / len(w)
+                olaylar.append(f"Dialogue: 1,{zaman(t)},{zaman(t + dg)},Alt,,0,0,0,,{' '.join(g)}"); t += dg
+            t0 += dd
     kanca = tr_buyuk(plan.get("kanca") or "30 GÜN HAYATTA KAL")
     olaylar.append(f"Dialogue: 2,{zaman(0)},{zaman(min(2.8, toplam))},Kanca,,0,0,0,,{kanca}")
     olaylar.append(f"Dialogue: 2,{zaman(max(0, toplam - 2.4))},{zaman(toplam)},Son,,0,0,0,,TAM VİDEO: {tr_buyuk(CFG['kanal_adi'])}")
