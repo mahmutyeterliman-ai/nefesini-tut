@@ -1,6 +1,7 @@
-"""Hayatta Kal: senaryo -> ses -> gorsel -> video -> kapak -> (YouTube) -> hafiza. YUKLE=evet ise yukler."""
+"""Hayatta Kal: senaryo -> storyboard (cumle=gorsel plani) -> ses -> cumle bazli gorseller -> montaj -> KALITE KONTROL -> kapak -> (YouTube) -> hafiza.
+YUKLE=evet ise yukler."""
 from ortak import *
-import zombi_icerik, ses, gorsel_uret, video_yap, kapak, shorts
+import zombi_icerik, storyboard, ses, gorsel_uret, video_yap, kalite, kapak, shorts
 
 YUKLE = os.environ.get("YUKLE", "hayir") == "evet" and not KURU
 
@@ -27,9 +28,20 @@ def icerik_uret():
         yedek()
 
 
+def kalite_kontrol():
+    """Yuklemeden once: gorsel-ses uyumu, kopya gorsel, zamanlama. Kasitli engelleme (SystemExit) haric, kontrolun kendi hatasi uretimi durdurmaz."""
+    try:
+        kalite.kontrol()
+    except SystemExit:
+        raise
+    except Exception as e:
+        log("[kalite] kontrol calisamadi (video etkilenmedi, yukleme devam eder):", str(e)[:200])
+
+
 def main():
-    adimlar = [("1/5 Bugunun konusu + senaryo", icerik_uret), ("2/5 Seslendirme (duygulu)", ses.uret),
-               ("3/5 Gorseller", gorsel_uret.uret), ("4/5 Montaj", video_yap.uret), ("5/5 Kapak", kapak.uret)]
+    adimlar = [("1/7 Bugunun konusu + senaryo", icerik_uret), ("2/7 Storyboard (her cumle icin gorsel plani)", storyboard.uret),
+               ("3/7 Seslendirme (duygulu)", ses.uret), ("4/7 Her olay icin ozel gorseller", gorsel_uret.uret),
+               ("5/7 Montaj (gorsel-ses senkron)", video_yap.uret), ("6/7 Kalite kontrol", kalite_kontrol), ("7/7 Kapak", kapak.uret)]
     for ad, f in adimlar:
         if pencere_kacti():
             return
