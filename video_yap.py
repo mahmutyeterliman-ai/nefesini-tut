@@ -1,8 +1,10 @@
-"""Montaj: her sahne gorseli, sese gore 3-5 sn'lik kesimlere bolunur (farkli kadraj + hareket).
-Sol ustte 'GUN N' rozeti, altta altyazi (tek ASS dosyasi) yakilir; sese hafif ortam sesi (ruzgar/oda gurultusu) karisir."""
+"""Montaj (CEKIM BAZLI): her cumle/olay icin uretilen gorsel, o cumlenin SESTEKI baslangic-bitis anina gore gosterilir
+(storyboard.cizelge_yap() -> cizelge.json). Uzun cekimler 3-5 sn'lik kesimlere bolunur (farkli kadraj + hareket).
+Sol ustte 'GUN N' rozeti, altta altyazi (tek ASS dosyasi, cumle bazli zamanlama) yakilir; sese hafif ortam sesi (ruzgar/oda gurultusu) karisir."""
 import math, shutil
 from PIL import Image
 from ortak import *
+import storyboard
 
 FPS, W, H = 25, 2000, 1125
 
@@ -11,12 +13,12 @@ def kadraj(src, dst, k):
     im = Image.open(src).convert("RGB"); w, h = im.size
     s = max(W / w, H / h); im = im.resize((math.ceil(w * s), math.ceil(h * s)), Image.LANCZOS)
     w, h = im.size
-    x = (w - W) // 2; y = int((h - H) * [0.5, 0.0, 1.0][k % 3])
+    x = (w - W) // 2; y = (h - H) // 2  # her zaman merkez: ozne (karakter/zombi) ust-alt kirpilmasin
     im.crop((x, y, x + W, y + H)).save(dst, quality=90)
 
 
-def filtre(k, N):
-    e = k % 4
+def filtre(k, N, kam=None):
+    e = {"genis": 1, "ust": 1, "yakin": 0, "pov": 0, "detay": 0, "takip": 2 + k % 2}.get(kam, k % 4)  # yakin=zoom-in, genis=zoom-out, takip=yana kayma
     if e == 0:
         z, x, y = "min(zoom+0.0009,1.15)", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
     elif e == 1:
@@ -55,12 +57,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
 
-def altyazi_yaz(sahneler, sureler, srt_yol, ass_yol):
-    """Altyazi (SRT + ASS) ve 'GUN N' rozeti (ASS). Ayni gunun ardisik sahneleri tek rozet olur."""
+def altyazi_yaz(sahneler, sureler, srt_yol, ass_yol, cumle_s=None):
+    """Altyazi (SRT + ASS) ve 'GUN N' rozeti (ASS). Ayni gunun ardisik sahneleri tek rozet olur.
+    cumle_s varsa altyazi CUMLE sureleriyle zamanlanir (sesle kesin uyum); yoksa eski sahne bazli zamanlama."""
+    if cumle_s and abs(sum(c["sure"] for c in cumle_s) - sum(sureler)) < 1.0:
+        birimler = [(sahneler[c["sahne"] - 1], c["metin"], c["sure"]) for c in cumle_s]
+    else:
+        birimler = [(sh, sh["anlatim"], d) for sh, d in zip(sahneler, sureler)]
     srt, ass, t0, n = [], [], 0.0, 1
     gun_basla, gun_son = None, None
-    for sh, d in zip(sahneler, sureler):
-        w = sh["anlatim"].split(); parca = [w[i:i + 7] for i in range(0, len(w), 7)]
+    for sh, metin, d in birimler:
+        w = metin.split(); parca = [w[i:i + 7] for i in range(0, len(w), 7)]
         toplam, konus, t = len(w), max(0.5, d - 0.3), t0
         for p in parca:
             dd = konus * len(p) / toplam
@@ -83,24 +90,29 @@ def altyazi_yaz(sahneler, sureler, srt_yol, ass_yol):
 def uret():
     s = oku(OUT / "senaryo.json", None); sahneler = s["sahneler"]
     sureler = oku(OUT / "sureler.json", None)
-    tmp = OUT / "video_tmp"; tmp.mkdir(exist_ok=True)
+    cz = storyboard.cizelge_oku()  # her cumle/olay icin: gorsel dosyasi, ses baslangici, suresi, kamera
+    if cz:
+        birimler = [(OUT / "gorseller" / c["gorsel"], c["sure"], c.get("kamera")) for c in cz]
+    else:  # cizelge yoksa (eski akis): sahne bazli
+        birimler = [(OUT / "gorseller" / f"g_{i:03d}.jpg", d, None) for i, d in enumerate(sureler, 1)]
+    tmp = OUT / "video_tmp"; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(exist_ok=True)
     klipler, k, cum, basla = [], 0, 0.0, 0
     kesim = float(CFG["kesim_saniye"])
-    for i, (sh, d) in enumerate(zip(sahneler, sureler), 1):
+    for i, (yol, d, kam) in enumerate(birimler, 1):
         n = max(1, round(d / kesim)); parca = d / n
         for j in range(n):
             cum += parca; bitis = round(cum * FPS); N = max(1, bitis - basla); basla = bitis
-            kadraj(OUT / "gorseller" / f"g_{i:03d}.jpg", tmp / "kare.jpg", k)
+            kadraj(yol, tmp / "kare.jpg", k)
             klip = tmp / f"k{k:04d}.mp4"
-            calistir(["ffmpeg", "-y", "-i", str(tmp / "kare.jpg"), "-vf", filtre(k, N), "-frames:v", str(N),
+            calistir(["ffmpeg", "-y", "-i", str(tmp / "kare.jpg"), "-vf", filtre(k, N, kam), "-frames:v", str(N),
                       "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-an", str(klip)])
             klipler.append(klip); k += 1
         if i % 10 == 0:
-            log(f"[video] sahne {i}/{len(sahneler)} ({k} klip)")
+            log(f"[video] cekim {i}/{len(birimler)} ({k} klip)")
     (tmp / "liste.txt").write_text("".join(f"file '{p.resolve()}'\n" for p in klipler), encoding="utf-8")
     sessiz = OUT / "video_sessiz.mp4"
     calistir(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(tmp / "liste.txt"), "-c", "copy", str(sessiz)])
-    altyazi_yaz(sahneler, sureler, OUT / "altyazi.srt", OUT / "altyazi.ass")
+    altyazi_yaz(sahneler, sureler, OUT / "altyazi.srt", OUT / "altyazi.ass", oku(OUT / "cumle_sureler.json", None))
 
     fon = float(CFG.get("fon_ses", 0.10))
     v264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
