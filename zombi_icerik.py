@@ -1,11 +1,15 @@
 """Senaryo motoru: her gun BAGIMSIZ yeni bir '30 gun zombi salginda hayatta kal' videosu.
 Konu, mekan ve kahraman Gemini tarafindan bulunur; daha once islenenler hafizada tutulur ve tekrarlanmaz.
-Gemini coker/kotasi dolarsa once OpenAI GPT'ye (OPENAI_API_KEY varsa), o da olmazsa Hugging Face metin modellerine gecilir."""
+Gemini coker/kotasi dolarsa once GitHub Models'a (ucretsiz, ekstra anahtar gerekmez), sonra Groq / OpenAI (anahtar varsa), en son Hugging Face'e gecilir."""
 import re, time, random, requests
 from ortak import *
 
 GK = os.environ.get("GEMINI_API_KEY", "")
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
+GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")  # Actions icinde otomatik (workflow'da models: read izni gerekir)
+GH_MODELLER = ["openai/gpt-4.1-mini", "openai/gpt-4o-mini", "meta/Llama-3.3-70B-Instruct"]
+GROQ_KEY = os.environ.get("GROQ_API_KEY", "")
+GROQ_MODELLER = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]  # 70b gunluk limiti dolarsa 8b
 OPENAI_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -82,6 +86,65 @@ def _json_ayikla(t):
         raise
 
 
+def github_metin(prompt):
+    """Gemini calismazsa ilk yedek: GitHub Models (ucretsiz, Actions'taki GITHUB_TOKEN ile). JSON dondurur."""
+    son = None
+    for m in GH_MODELLER:
+        for d in range(2):
+            r = requests.post("https://models.github.ai/inference/chat/completions",
+                              headers={"Authorization": f"Bearer {GH_TOKEN}", "Accept": "application/vnd.github+json",
+                                       "X-GitHub-Api-Version": "2022-11-28"},
+                              json={"model": m, "temperature": 0.9, "max_tokens": 4000,
+                                    "response_format": {"type": "json_object"},
+                                    "messages": [{"role": "system", "content": "Sadece gecerli JSON dondur. JSON disinda hicbir sey yazma."},
+                                                 {"role": "user", "content": prompt}]},
+                              timeout=150)
+            if r.status_code == 200:
+                return _json_ayikla(r.json()["choices"][0]["message"]["content"])
+            son = f"{m}: HTTP {r.status_code} {r.text[:100]}"
+            if r.status_code == 429:
+                try:
+                    bekle = float(r.headers.get("retry-after", 20))
+                except ValueError:
+                    bekle = 20
+                if bekle > 60:
+                    break  # gunluk limit dolmus gibi: siradaki modele gec
+                time.sleep(bekle + 1); continue
+            if r.status_code in (500, 502, 503):
+                time.sleep(5); continue
+            if r.status_code in (401, 403):
+                raise RuntimeError(f"{son} (workflow'da 'models: read' izni var mi?)")
+            break  # 400/404/413: bu model olmadi, siradaki
+    raise RuntimeError(son or "GitHub Models basarisiz")
+
+
+def groq_metin(prompt):
+    """Gemini calismazsa ilk yedek: Groq (ucretsiz, OpenAI uyumlu). JSON dondurur. 429'da kisa bekler, olmazsa siradaki modele gecer."""
+    son = None
+    for m in GROQ_MODELLER:
+        for d in range(3):
+            r = requests.post("https://api.groq.com/openai/v1/chat/completions",
+                              headers={"Authorization": f"Bearer {GROQ_KEY}"},
+                              json={"model": m, "temperature": 0.9, "max_tokens": 6000,
+                                    "response_format": {"type": "json_object"},
+                                    "messages": [{"role": "system", "content": "Sadece gecerli JSON dondur. JSON disinda hicbir sey yazma."},
+                                                 {"role": "user", "content": prompt}]},
+                              timeout=120)
+            if r.status_code == 200:
+                return _json_ayikla(r.json()["choices"][0]["message"]["content"])
+            son = f"{m}: HTTP {r.status_code} {r.text[:100]}"
+            if r.status_code == 429:
+                w = re.search(r"try again in (?:(\d+)m)?(?:([\d.]+)s)?", r.text)
+                bekle = (int(w.group(1) or 0) * 60 + float(w.group(2) or 0)) if w else 15
+                if bekle > 45:
+                    break  # gunluk limit dolmus gibi: siradaki modele gec
+                time.sleep(bekle + 1); continue
+            if r.status_code in (500, 502, 503):
+                time.sleep(5); continue
+            break
+    raise RuntimeError(son or "Groq basarisiz")
+
+
 def openai_metin(prompt):
     """Gemini calismazsa ilk yedek: OpenAI GPT. JSON dondurur."""
     r = requests.post("https://api.openai.com/v1/chat/completions",
@@ -99,7 +162,7 @@ def openai_metin(prompt):
 def hf_metin(prompt):
     """Son yedek: Hugging Face metin modelleri (HF_TOKEN gerekir). JSON dondurur."""
     if not HF_TOKEN:
-        raise SystemExit("Gemini ve OpenAI basarisiz, HF_TOKEN da yok, yedek model kullanilamadi.")
+        raise SystemExit("Gemini, Groq ve OpenAI basarisiz, HF_TOKEN da yok, yedek model kullanilamadi.")
     from huggingface_hub import InferenceClient
     son = None
     for m in HF_MODELLER:
@@ -120,7 +183,17 @@ def hf_metin(prompt):
 
 
 def yedek_metin(prompt):
-    """Once OpenAI (anahtar varsa), olmazsa Hugging Face."""
+    """Once GitHub Models, sonra Groq / OpenAI (anahtar varsa), en son Hugging Face."""
+    if GH_TOKEN:
+        try:
+            return github_metin(prompt)
+        except Exception as e:
+            log(f"   [GitHub Models] hata: {str(e)[:150]}, siradaki yedek deneniyor")
+    if GROQ_KEY:
+        try:
+            return groq_metin(prompt)
+        except Exception as e:
+            log(f"   [Groq] hata: {str(e)[:150]}, siradaki yedek deneniyor")
     if OPENAI_KEY:
         try:
             return openai_metin(prompt)
@@ -135,9 +208,9 @@ _modeller, _idx, _yedek_modu = [], 0, False
 def gemini(prompt, deneme=14):
     """Model yogunsa (503/500), kota dolarsa (429), zaman asimina ugrarsa ya da bulunamazsa HEMEN siradaki modele gecer.
     Calisan model sonraki cagrilarda da kullanilir. Sure (GEMINI_SURE) asilirsa yedege (GPT, sonra Hugging Face) gecer.
-    Bir kez yedege gecildiyse sonraki cagrilarda Gemini'ye sadece 60 sn sans verilir."""
+    Bir kez yedege gecildiyse sonraki cagrilarda Gemini'ye sadece 25 sn sans verilir."""
     global _idx, _yedek_modu
-    bitis = time.time() + (60 if _yedek_modu else GEMINI_SURE)
+    bitis = time.time() + (25 if _yedek_modu else GEMINI_SURE)
     if not _modeller:
         try:
             _modeller.extend(model_listesi()); log("Gemini modelleri (sirayla denenir):", ", ".join(_modeller))
@@ -171,7 +244,7 @@ def gemini(prompt, deneme=14):
             son = f"{m}: zaman asimi"; _idx += 1; log(f"   [{m}] zaman asimi, siradaki model deneniyor")
         except Exception as e:
             son = f"{m}: {e}"; time.sleep(5)
-    log(f"[gemini] basarisiz ({son}), yedek modele geciliyor ({'GPT' if OPENAI_KEY else 'Hugging Face'})")
+    log(f"[gemini] basarisiz ({son}), yedek modele geciliyor ({'GitHub Models' if GH_TOKEN else 'Groq' if GROQ_KEY else 'GPT' if OPENAI_KEY else 'Hugging Face'})")
     _yedek_modu = True
     return yedek_metin(prompt)
 
