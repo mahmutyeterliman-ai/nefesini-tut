@@ -14,13 +14,13 @@ on:
         type: choice
         options: ["hayir", "evet"]
         default: "hayir"
+
   schedule:
     - cron: '0 11 * * *'
     - cron: '0 15 * * *'
 
 permissions:
   contents: write
-  models: read
 
 concurrency:
   group: hayatta-kal-video
@@ -30,10 +30,12 @@ jobs:
   uret:
     runs-on: ubuntu-latest
     timeout-minutes: 240
+
     env:
       TZ: Europe/Istanbul
       YUKLE: ${{ inputs.yukle || 'evet' }}
       ZORLA: ${{ inputs.zorla || 'hayir' }}
+      OPENAI_ENABLED: "true"
 
     steps:
       - uses: actions/checkout@v5
@@ -66,7 +68,10 @@ jobs:
         env:
           TOKEN_JSON: ${{ secrets.TOKEN_JSON }}
         run: |
-          if [ -z "$TOKEN_JSON" ]; then echo "TOKEN_JSON secret eksik"; exit 1; fi
+          if [ -z "$TOKEN_JSON" ]; then
+            echo "TOKEN_JSON secret eksik"
+            exit 1
+          fi
           printf '%s' "$TOKEN_JSON" > token.json
 
       - name: Video uret
@@ -75,7 +80,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SAMBANOVA_API_KEY: ${{ secrets.SAMBANOVA_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GITHUB_TOKEN: ${{ github.token }}
+          OPENAI_ENABLED: "true"
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
