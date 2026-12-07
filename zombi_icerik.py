@@ -307,4 +307,48 @@ SADECE su JSON'u dondur: {{"sahneler":[{{"anlatim":"","gorsel":"","karakterler":
             log(f"   kisim {i} eksik/yanlis format ({len(sh)} sahne), yeniden deneniyor")
             time.sleep(10)
         else:
-            raise Sy
+            raise SystemExit(f"Kisim {i} cok kisa geldi ({len(sh)} sahne).")
+        for s in sh:
+            try:
+                g = int(s.get("gun"))
+            except (TypeError, ValueError):
+                g = g1
+            s["gun"] = min(max(g, g1), g2)
+            d = _norm(s.get("duygu"))
+            s["duygu"] = d if d in DUYGULAR else "sakin"
+            s["karakterler"] = [a for a in (s.get("karakterler") or []) if a in adlar] or [kahraman["ad"]]
+        sahneler += sh
+        son_satirlar = " ".join(s["anlatim"] for s in sh[-3:])
+        durum = j.get("durum_notu") or durum
+        time.sleep(12)
+
+    senaryo = {k: konu.get(k) for k in ("baslik", "mekan", "konu_ozeti", "kapak_metni", "kapak_prompt", "aciklama", "etiketler")}
+    senaryo.update({"kahraman": kahraman, "karakterler": kar, "sahneler": sahneler})
+    yaz(OUT / "senaryo.json", senaryo)
+    log(f"[icerik] {len(sahneler)} sahne, ~{sum(len(s['anlatim'].split()) for s in sahneler)} kelime")
+
+
+def hafiza_isle():
+    """Video yuklendikten (ya da yayin icin planlandiktan) sonra cagrilir: konuyu hafizaya ekler, tekrarlanmasin."""
+    s = oku(OUT / "senaryo.json", None)
+    if not s:
+        return
+    haf = oku(HAFIZA, None) or {"konular": []}
+    y = oku(OUT / "yuklenen.json", None) or {}
+    bugun = simdi().date().isoformat()
+    haf.setdefault("konular", []).append({
+        "tarih": bugun, "baslik": s.get("baslik"), "mekan": s.get("mekan"), "kahraman": (s.get("kahraman") or {}).get("ad"),
+        "gorunum": (s.get("kahraman") or {}).get("gorunum"), "video_id": y.get("video_id"), "yayin": y.get("yayin")})
+    haf["konular"] = haf["konular"][-400:]
+    haf["son_yayin_gunu"] = bugun
+    yaz(HAFIZA, haf)
+    log(f"[hafiza] '{s.get('baslik')}' hafizaya eklendi (toplam {len(haf['konular'])} konu)")
+
+
+def hafiza_short():
+    """Shorts yuklendikten sonra: son konu kaydina short_id ekler."""
+    y = oku(OUT / "short_yuklenen.json", None)
+    haf = oku(HAFIZA, None)
+    if y and haf and haf.get("konular"):
+        haf["konular"][-1]["short_id"] = y.get("short_id")
+        yaz(HAFIZA, haf)
