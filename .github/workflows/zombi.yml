@@ -10,7 +10,7 @@ on:
         options: ["hayir", "evet"]
         default: "hayir"
       zorla:
-        description: "Bugun zaten yuklenmis olsa da / saat gecmis olsa da yine de calistir (sadece yukle=evet icin)"
+        description: "Bugun zaten yuklenmis olsa da / saat gecmis olsa da yine de calistir"
         type: choice
         options: ["hayir", "evet"]
         default: "hayir"
@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Kapi kontrolu (bugun yuklendi mi? yayin penceresi kacar mi?)
+      - name: Kapi kontrolu
         run: python kapi.py
 
       - name: Paketleri kur
@@ -61,7 +61,7 @@ jobs:
           path: ~/.cache/huggingface
           key: yazgi-tts-1-v1
 
-      - name: YouTube token (sadece yukleme modunda)
+      - name: YouTube token
         if: env.DEVAM == 'evet' && env.YUKLE == 'evet'
         env:
           TOKEN_JSON: ${{ secrets.TOKEN_JSON }}
@@ -73,6 +73,7 @@ jobs:
         if: env.DEVAM == 'evet'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SAMBANOVA_API_KEY: ${{ secrets.SAMBANOVA_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
