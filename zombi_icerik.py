@@ -1,39 +1,67 @@
+
 """Hayatta Kal: 30 gunluk zombi senaryosu uretim motoru.
-Gemini tek model dener; hata olursa yedek yapay zeka servislerine gecer.
+Gemini tek model dener; basarisizsa yedek servislere gecer.
 """
+
+import os
 import re
+import json
 import time
 import random
 import requests
 from ortak import *
 
-GK = os.environ.get("GEMINI_API_KEY", "")
-HF_TOKEN = os.environ.get("HF_TOKEN", "")
-GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+# ============================================================
+# API AYARLARI
+# ============================================================
 
-GH_MODELLER = [
-    "openai/gpt-4.1-mini",
-    "openai/gpt-4o-mini",
-    "meta/Llama-3.3-70B-Instruct"
-]
-
-GROQ_KEY = os.environ.get("GROQ_API_KEY", "")
-GROQ_MODELLER = [
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant"
-]
-
-OPENAI_KEY = os.environ.get("OPENAI_API_KEY", "")
-OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+GK = os.environ.get("GEMINI_API_KEY", "").strip()
+GH_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
+GROQ_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+OPENAI_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
+HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 
 BASE = "https://generativelanguage.googleapis.com/v1beta"
-_model = os.environ.get("GEMINI_MODEL", "").strip()
-GEMINI_SURE = int(os.environ.get("GEMINI_SURE", "420"))
 
-HF_MODELLER = [
-    "Qwen/Qwen2.5-72B-Instruct",
-    "meta-llama/Llama-3.3-70B-Instruct"
-]
+GEMINI_MODEL = os.environ.get(
+    "GEMINI_MODEL", "gemini-3.8-flash"
+).strip()
+
+GEMINI_SURE = 45
+
+# GitHub Models: tek model, gereksiz model denemesi yok.
+GH_MODEL = os.environ.get(
+    "GH_MODEL", "openai/gpt-4.1-mini"
+).strip()
+
+# Groq anahtari varsa kullanilir.
+GROQ_MODEL = os.environ.get(
+    "GROQ_MODEL", "llama-3.3-70b-versatile"
+).strip()
+
+# Kredisi bitmis servisleri varsayilan olarak kapali tut.
+OPENAI_ENABLED = (
+    os.environ.get("OPENAI_ENABLED", "false").lower() == "true"
+)
+
+HF_ENABLED = (
+    os.environ.get("HF_ENABLED", "false").lower() == "true"
+)
+
+OPENAI_MODEL = os.environ.get(
+    "OPENAI_MODEL", "gpt-4o-mini"
+).strip()
+
+# Bir Gemini hatasindan sonra ayni calisma boyunca Gemini'ye donme.
+_yedek_modu = False
+
+# Son secilen model.
+_model = GEMINI_MODEL
+
+
+# ============================================================
+# HIKAYE AYARLARI
+# ============================================================
 
 DUYGULAR = [
     "sakin", "korku", "gerilim", "huzun", "umut",
@@ -64,77 +92,35 @@ MEKANLAR = [
     "bilim istasyonu (kutupta)", "su aritma tesisi",
     "tren garinin deposu", "buyuk bir pazar yeri",
     "kule ve gozlem kulesi", "tarihi han",
-    "sarnic (yeralti sarnici)", "kutuphane degil muze",
+    "sarnic (yeralti sarnici)", "muzе",
     "oyuncak fabrikasi", "bowling salonu ve spor kompleksi",
     "pansiyon ve kucuk otel", "bir kamyon kasasi",
-    "hamam", "hastane yerine veteriner klinigi",
+    "hamam", "veteriner klinigi",
     "ucak hangari", "dag zirvesi telesiyej istasyonu",
     "nehir kenarinda kulube", "gemi kontrol odasi",
     "bir kiraz bahcesi ve koy"
 ]
 
-KURALLAR = """- Dil: Turkce, konusma diliyle, kisa ve vurucu cumleler.
+KURALLAR = """- Dil Turkce, konusma diliyle, kisa ve vurucu cumleler.
 - Anlatici ucuncu sahis olsun, kahramanin adini kullansin.
-- TUM karakterler ERKEK olsun. Zombiler dahil.
-- Hicbir kadin ya da kiz karakter olmasin.
-- Siddet cizgi film tonunda, kansiz ve grafik olmayan sekilde anlatilsin.
+- Tum insan karakterler erkek olsun. Zombiler dahil.
+- Kadin veya kiz insan karakter bulunmasin.
+- Siddet kansiz ve grafik olmayan sekilde anlatilsin.
 - Video tek parca ve bagimsiz olsun.
-- Bastan sona tek kahramanin 30 gunluk hayatta kalma hikayesi olsun.
+- Tek kahramanin 30 gunluk hayatta kalma hikayesi olsun.
 - 30. gunun sonunda net bir final olsun.
-- Her kisimda su, yemek, isik, gurultu, uyku, hijyen ve moral gibi sorunlar olsun.
+- Su, yemek, isik, gurultu, uyku, hijyen ve moral sorunlari olsun.
 - Ilk cumle en fazla 8-12 kelime olsun.
 - Merhaba veya bu videoda gibi sakin girisler yasak.
-- Dogrudan tehlike veya sasirtici bir olayla basla.
-- Duygulu anlatim kullan.
-- Korkuda kisa ve nefes nefese cumleler kur.
-- Huzunde yavas ve sessiz cumleler kullan.
-- Umutta sicak, heyecanda hizli cumleler kullan.
+- Dogrudan tehlike veya sasirtici olayla basla.
 - Her kisimda hedef, engel ve beklenmedik donus olsun.
-- Her kisim sonunda merak uyandiran bir olay olsun.
-- Karakterin ruh hali zamanla degissin."""
+- Her kisim sonunda merak uyandiran olay olsun.
+- Kahramanin ruh hali zamanla degissin."""
 
 
-def model_listesi():
-    """Gemini icin yalnizca tek, en yeni kararlı Flash modelini bulur."""
-
-    # Kullanici GEMINI_MODEL belirlediyse sadece onu kullan.
-    if _model:
-        log(f"[gemini] Sabit model kullanilacak: {_model}")
-        return [_model]
-
-    r = requests.get(
-        f"{BASE}/models",
-        params={"pageSize": 200, "key": GK},
-        timeout=30
-    )
-    r.raise_for_status()
-
-    modeller = [
-        m["name"].split("/")[-1]
-        for m in r.json().get("models", [])
-        if "generateContent" in m.get("supportedGenerationMethods", [])
-        and re.search(r"gemini-[\d.]+-flash", m["name"])
-        and not re.search(
-            r"lite|image|tts|live|audio|embed|thinking|robotics|computer|preview|exp",
-            m["name"],
-            re.I
-        )
-    ]
-
-    if not modeller:
-        raise RuntimeError("Uygun kararlı Gemini Flash modeli bulunamadi.")
-
-    def surum(m):
-        eslesme = re.search(r"gemini-([\d.]+)", m)
-        return tuple(int(x) for x in eslesme.group(1).split("."))
-
-    modeller.sort(key=surum, reverse=True)
-
-    secilen = modeller[0]
-    log(f"[gemini] Yalnizca bu model denenecek: {secilen}")
-
-    return [secilen]
-
+# ============================================================
+# ORTAK YARDIMCI FONKSIYONLAR
+# ============================================================
 
 def _normalize(j, anahtar=None):
     if isinstance(j, list):
@@ -146,261 +132,315 @@ def _normalize(j, anahtar=None):
     return j if isinstance(j, dict) else {}
 
 
-def _json_ayikla(t):
-    t = re.sub(
-        r"^```(?:json)?|```$",
+def _json_ayikla(metin):
+    metin = (metin or "").strip()
+
+    metin = re.sub(
+        r"^```(?:json)?\s*|\s*```$",
         "",
-        (t or "").strip(),
-        flags=re.M
+        metin,
+        flags=re.I
     ).strip()
 
     try:
-        return json.loads(t)
+        return json.loads(metin)
     except Exception:
-        a = t.find("{")
-        b = t.rfind("}")
+        bas = metin.find("{")
+        son = metin.rfind("}")
 
-        if a >= 0 and b > a:
-            return json.loads(t[a:b + 1])
+        if bas >= 0 and son > bas:
+            return json.loads(metin[bas:son + 1])
 
-        raise
-
-
-def github_metin(prompt):
-    """GitHub Models yedegi."""
-    son = None
-
-    for m in GH_MODELLER:
-        try:
-            r = requests.post(
-                "https://models.github.ai/inference/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {GH_TOKEN}",
-                    "Accept": "application/vnd.github+json",
-                    "X-GitHub-Api-Version": "2022-11-28"
-                },
-                json={
-                    "model": m,
-                    "temperature": 0.9,
-                    "max_tokens": 4000,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": "Sadece gecerli JSON dondur."
-                        },
-                        {"role": "user", "content": prompt}
-                    ]
-                },
-                timeout=90
-            )
-
-            if r.status_code == 200:
-                veri = r.json()
-                icerik = veri["choices"][0]["message"]["content"]
-
-                if not icerik:
-                    raise ValueError("GitHub bos yanit dondurdu.")
-
-                return _json_ayikla(icerik)
-
-            son = f"{m}: HTTP {r.status_code} {r.text[:100]}"
-
-            if r.status_code == 429:
-                try:
-                    bekle = float(r.headers.get("retry-after", 15))
-                except (ValueError, TypeError):
-                    bekle = 15
-
-                if bekle <= 30:
-                    time.sleep(bekle + 1)
-
-                continue
-
-            if r.status_code in (500, 502, 503, 504):
-                time.sleep(3)
-                continue
-
-            if r.status_code in (401, 403):
-                raise RuntimeError(
-                    f"{son} (models: read iznini kontrol et)"
-                )
-
-        except Exception as e:
-            son = f"{m}: {str(e)[:120]}"
-            log(f"[GitHub Models] {son}")
-
-    raise RuntimeError(son or "GitHub Models basarisiz")
+        raise ValueError(
+            "Yapay zeka gecerli JSON dondurmedi: "
+            + metin[:180]
+        )
 
 
-def groq_metin(prompt):
-    """Groq yedegi."""
-    son = None
+def _yanit_metni(veri):
+    """OpenAI uyumlu API yanitindan metni alir."""
 
-    for m in GROQ_MODELLER:
-        try:
-            r = requests.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {GROQ_KEY}"
-                },
-                json={
-                    "model": m,
-                    "temperature": 0.9,
-                    "max_tokens": 6000,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": "Sadece gecerli JSON dondur."
-                        },
-                        {"role": "user", "content": prompt}
-                    ]
-                },
-                timeout=90
-            )
+    try:
+        metin = veri["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        raise ValueError(
+            "API yanitinda choices/message/content bulunamadi."
+        )
 
-            if r.status_code == 200:
-                veri = r.json()
-                icerik = veri["choices"][0]["message"]["content"]
+    if isinstance(metin, list):
+        metin = " ".join(
+            x.get("text", "")
+            for x in metin
+            if isinstance(x, dict)
+        )
 
-                if not icerik:
-                    raise ValueError("Groq bos yanit dondurdu.")
+    if not isinstance(metin, str) or not metin.strip():
+        raise ValueError("API bos metin dondurdu.")
 
-                return _json_ayikla(icerik)
-
-            son = f"{m}: HTTP {r.status_code} {r.text[:100]}"
-
-            if r.status_code == 429:
-                w = re.search(
-                    r"try again in (?:(\d+)m)?(?:([\d.]+)s)?",
-                    r.text
-                )
-
-                bekle = (
-                    int(w.group(1) or 0) * 60
-                    + float(w.group(2) or 0)
-                ) if w else 10
-
-                if bekle <= 30:
-                    time.sleep(bekle + 1)
-
-                continue
-
-            if r.status_code in (500, 502, 503, 504):
-                time.sleep(3)
-                continue
-
-        except Exception as e:
-            son = f"{m}: {str(e)[:120]}"
-            log(f"[Groq] {son}")
-
-    raise RuntimeError(son or "Groq basarisiz")
+    return metin
 
 
-def openai_metin(prompt):
-    """OpenAI yedegi."""
-    if not OPENAI_KEY:
-        raise RuntimeError("OPENAI_API_KEY tanimli degil.")
+def _post_json(url, headers, govde, timeout=60):
+    """HTTP hatalarini okunabilir sekilde bildirir."""
 
     r = requests.post(
-        "https://api.openai.com/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {OPENAI_KEY}"
+        url,
+        headers=headers,
+        json=govde,
+        timeout=timeout
+    )
+
+    if r.status_code != 200:
+        raise RuntimeError(
+            f"HTTP {r.status_code}: {r.text[:350]}"
+        )
+
+    try:
+        return r.json()
+    except ValueError:
+        raise RuntimeError(
+            "API JSON yerine baska yanit dondurdu: "
+            + r.text[:250]
+        )
+
+
+# ============================================================
+# GEMINI
+# ============================================================
+
+def model_listesi():
+    """Yalnizca ayarlanmis tek Gemini modelini dondurur."""
+
+    if not GEMINI_MODEL:
+        raise RuntimeError("GEMINI_MODEL ayarlanmamis.")
+
+    log(f"[gemini] Tek model: {GEMINI_MODEL}")
+    return [GEMINI_MODEL]
+
+
+def gemini_metin(prompt):
+    """Gemini'ye tek istek gonderir."""
+
+    if not GK:
+        raise RuntimeError("GEMINI_API_KEY bulunamadi.")
+
+    govde = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt}
+                ]
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.9
+        }
+    }
+
+    url = (
+        f"{BASE}/models/{GEMINI_MODEL}:generateContent"
+    )
+
+    r = requests.post(
+        url,
+        params={"key": GK},
+        json=govde,
+        timeout=GEMINI_SURE
+    )
+
+    if r.status_code != 200:
+        raise RuntimeError(
+            f"Gemini HTTP {r.status_code}: {r.text[:250]}"
+        )
+
+    try:
+        veri = r.json()
+        metin = (
+            veri["candidates"][0]["content"]["parts"][0]["text"]
+        )
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise RuntimeError(
+            "Gemini yanit yapisi beklenenden farkli: "
+            + r.text[:250]
+        )
+
+    if not metin:
+        raise RuntimeError("Gemini bos yanit dondurdu.")
+
+    return _json_ayikla(metin)
+
+
+# ============================================================
+# YEDEK SERVISLER
+# ============================================================
+
+def github_metin(prompt):
+    """GitHub Models tek model yedegi."""
+
+    if not GH_TOKEN:
+        raise RuntimeError("GITHUB_TOKEN bulunamadi.")
+
+    veri = _post_json(
+        "https://models.github.ai/inference/chat/completions",
+        {
+            "Authorization": f"Bearer {GH_TOKEN}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
         },
-        json={
-            "model": OPENAI_MODEL,
-            "temperature": 0.9,
+        {
+            "model": GH_MODEL,
+            "temperature": 0.8,
+            "max_tokens": 6000,
             "response_format": {"type": "json_object"},
             "messages": [
                 {
                     "role": "system",
                     "content": "Sadece gecerli JSON dondur."
                 },
-                {"role": "user", "content": prompt}
+                {
+                    "role": "user",
+                    "content": prompt
+                }
             ]
         },
-        timeout=120
+        timeout=60
     )
 
-    if r.status_code != 200:
-        raise RuntimeError(
-            f"HTTP {r.status_code}: {r.text[:150]}"
-        )
+    return _json_ayikla(_yanit_metni(veri))
 
-    veri = r.json()
-    icerik = veri["choices"][0]["message"]["content"]
 
-    if not icerik:
-        raise RuntimeError("OpenAI bos yanit dondurdu.")
+def groq_metin(prompt):
+    """Groq yedegi."""
 
-    return _json_ayikla(icerik)
+    if not GROQ_KEY:
+        raise RuntimeError("GROQ_API_KEY bulunamadi.")
+
+    veri = _post_json(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+            "Authorization": f"Bearer {GROQ_KEY}"
+        },
+        {
+            "model": GROQ_MODEL,
+            "temperature": 0.8,
+            "max_tokens": 6000,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Sadece gecerli JSON dondur."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ]
+        },
+        timeout=60
+    )
+
+    return _json_ayikla(_yanit_metni(veri))
+
+
+def openai_metin(prompt):
+    """Istenirse etkinlestirilebilen OpenAI yedegi."""
+
+    if not OPENAI_KEY:
+        raise RuntimeError("OPENAI_API_KEY bulunamadi.")
+
+    veri = _post_json(
+        "https://api.openai.com/v1/chat/completions",
+        {
+            "Authorization": f"Bearer {OPENAI_KEY}"
+        },
+        {
+            "model": OPENAI_MODEL,
+            "temperature": 0.8,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Sadece gecerli JSON dondur."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ]
+        },
+        timeout=60
+    )
+
+    return _json_ayikla(_yanit_metni(veri))
 
 
 def hf_metin(prompt):
-    """Hugging Face yedegi."""
+    """Istenirse etkinlestirilebilen Hugging Face yedegi."""
+
     if not HF_TOKEN:
-        raise RuntimeError("HF_TOKEN tanimli degil.")
+        raise RuntimeError("HF_TOKEN bulunamadi.")
 
     from huggingface_hub import InferenceClient
 
-    son = None
+    client = InferenceClient(
+        provider="auto",
+        api_key=HF_TOKEN,
+        timeout=60
+    )
 
-    for m in HF_MODELLER:
-        try:
-            r = InferenceClient(
-                provider="auto",
-                api_key=HF_TOKEN,
-                timeout=90
-            ).chat_completion(
-                model=m,
-                max_tokens=8000,
-                temperature=0.9,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "Sadece gecerli JSON dondur."
-                    },
-                    {"role": "user", "content": prompt}
-                ]
-            )
+    cevap = client.chat_completion(
+        model="Qwen/Qwen2.5-72B-Instruct",
+        max_tokens=6000,
+        temperature=0.8,
+        messages=[
+            {
+                "role": "system",
+                "content": "Sadece gecerli JSON dondur."
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ]
+    )
 
-            icerik = r.choices[0].message.content
+    metin = cevap.choices[0].message.content
 
-            if not icerik:
-                raise RuntimeError("Hugging Face bos yanit dondurdu.")
+    if not metin:
+        raise RuntimeError("Hugging Face bos yanit dondurdu.")
 
-            return _json_ayikla(icerik)
-
-        except Exception as e:
-            son = f"{m}: {str(e)[:120]}"
-            log(f"[HF-metin] {son}")
-
-            if any(x in str(e) for x in ("401", "402", "403")):
-                break
-
-            time.sleep(2)
-
-    raise RuntimeError(f"Hugging Face basarisiz: {son}")
+    return _json_ayikla(metin)
 
 
 def yedek_metin(prompt):
-    """Yedek servisleri sirayla dener: OpenAI, GitHub, Groq, HF."""
+    """Mevcut anahtarlara gore yedek servisleri dener."""
 
-    servisler = [
-        ("OpenAI", OPENAI_KEY, openai_metin),
-        ("GitHub Models", GH_TOKEN, github_metin),
-        ("Groq", GROQ_KEY, groq_metin),
-        ("Hugging Face", HF_TOKEN, hf_metin)
-    ]
+    servisler = []
+
+    # Ucretsiz/aktif olabilecek servisler once.
+    if GROQ_KEY:
+        servisler.append(("Groq", groq_metin))
+
+    if GH_TOKEN:
+        servisler.append(("GitHub Models", github_metin))
+
+    # Bunlar varsayilan olarak kapali.
+    if OPENAI_ENABLED and OPENAI_KEY:
+        servisler.append(("OpenAI", openai_metin))
+
+    if HF_ENABLED and HF_TOKEN:
+        servisler.append(("Hugging Face", hf_metin))
+
+    if not servisler:
+        raise RuntimeError(
+            "Kullanilabilir yedek servis yok. "
+            "Groq veya GitHub anahtarini kontrol et."
+        )
 
     hatalar = []
 
-    for ad, anahtar, fonksiyon in servisler:
-        if not anahtar:
-            log(f"[yedek] {ad} anahtari yok, atlaniyor.")
-            continue
-
+    for ad, fonksiyon in servisler:
         log(f"[yedek] {ad} deneniyor.")
 
         try:
@@ -409,86 +449,56 @@ def yedek_metin(prompt):
             return sonuc
 
         except Exception as e:
-            hata = str(e)[:180]
+            hata = str(e)[:250]
             hatalar.append(f"{ad}: {hata}")
             log(f"[yedek] {ad} basarisiz: {hata}")
 
     raise RuntimeError(
-        "Tum yapay zeka servisleri basarisiz: "
+        "Tum yedek servisler basarisiz: "
         + " | ".join(hatalar)
     )
 
 
-_modeller = []
-_idx = 0
-_yedek_modu = False
-
+# ============================================================
+# ANA YAPAY ZEKA GIRISI
+# ============================================================
 
 def gemini(prompt, deneme=1):
-    """Gemini tek model dener. Basarisizsa dogrudan yedeklere gecer."""
+    """Gemini tek istek dener, hata olursa yedek moduna gecer."""
 
-    global _modeller, _yedek_modu
+    global _yedek_modu
 
     if _yedek_modu:
         return yedek_metin(prompt)
 
-    if not GK:
-        log("[gemini] API anahtari yok, yedek servislere geciliyor.")
-        _yedek_modu = True
-        return yedek_metin(prompt)
-
     try:
-        if not _modeller:
-            _modeller = model_listesi()
+        log(f"[gemini] Tek deneme: {GEMINI_MODEL}")
 
-        # Liste tek modelden olusur. Diger Gemini surumleri denenmez.
-        m = _modeller[0]
+        sonuc = gemini_metin(prompt)
 
-        log(f"[gemini] Tek deneme yapilacak model: {m}")
-
-        govde = {
-            "contents": [
-                {"parts": [{"text": prompt}]}
-            ],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "temperature": 0.95
-            }
-        }
-
-        r = requests.post(
-            f"{BASE}/models/{m}:generateContent",
-            params={"key": GK},
-            json=govde,
-            timeout=max(10, min(GEMINI_SURE, 120))
-        )
-
-        if r.status_code == 200:
-            veri = r.json()
-            metin = veri["candidates"][0]["content"]["parts"][0]["text"]
-            sonuc = _json_ayikla(metin)
-
-            log(f"[gemini] {m} basarili.")
-            return sonuc
-
-        hata = f"{m}: HTTP {r.status_code} {r.text[:180]}"
-        log(f"[gemini] Tek deneme basarisiz: {hata}")
+        log("[gemini] Basarili.")
+        return sonuc
 
     except Exception as e:
-        hata = str(e)[:180]
-        log(f"[gemini] Tek model hatasi: {hata}")
+        log(f"[gemini] Basarisiz: {str(e)[:250]}")
+        log("[gemini] Baska Gemini modeli denenmeyecek.")
+        log("[gemini] Yedek servise geciliyor.")
 
-    log("[gemini] Baska Gemini modeli denenmeyecek.")
-    log("[gemini] Dogrudan OpenAI yedegine geciliyor.")
+        _yedek_modu = True
 
-    _yedek_modu = True
-    return yedek_metin(prompt)
+        return yedek_metin(prompt)
 
+
+# ============================================================
+# 30 GUNLUK HIKAYE PLANLAMA
+# ============================================================
 
 def gun_araliklari(n):
     """30 gunu kisimlara boler."""
+
     n = max(3, n)
     orta = n - 2
+
     sinir = [
         2 + round(28 * i / orta)
         for i in range(orta + 1)
@@ -513,24 +523,43 @@ def _norm(s):
         r"[^a-z0-9 ]",
         "",
         (s or "").lower().translate(
-            str.maketrans("çğıöşüİâî", "cgiosuiai")
+            str.maketrans(
+                "çğıöşüİâî",
+                "cgiosuiai"
+            )
         )
     ).strip()
 
 
+# ============================================================
+# TEST SENARYOSU
+# ============================================================
+
 def kuru_senaryo():
+
     kah = {
         "ad": "Deneme",
-        "gorunum": "round white head, red cap, green jacket, small black dot eyes, expressive eyebrows"
+        "gorunum": (
+            "round white head, red cap, green jacket, "
+            "small black dot eyes, expressive eyebrows"
+        )
     }
 
-    sh = lambda i: {
-        "anlatim": f"Bu deneme sahnesi {i}. Deneme sokakta kosuyor... Korkuyor!",
-        "gorsel": f"Deneme running on a street, scene {i}",
-        "karakterler": ["Deneme"],
-        "gun": min(30, 1 + i * 4),
-        "duygu": DUYGULAR[i % len(DUYGULAR)]
-    }
+    sahneler = []
+
+    for i in range(1, 8):
+        sahneler.append({
+            "anlatim": (
+                f"Bu deneme sahnesi {i}. "
+                "Deneme sokakta kosuyor... Korkuyor!"
+            ),
+            "gorsel": (
+                f"Deneme running on a street, scene {i}"
+            ),
+            "karakterler": ["Deneme"],
+            "gun": min(30, 1 + i * 4),
+            "duygu": DUYGULAR[i % len(DUYGULAR)]
+        })
 
     return {
         "baslik": "Deneme: 30 Gun Hayatta Kalabilir misin?",
@@ -541,9 +570,13 @@ def kuru_senaryo():
         "etiketler": ["zombi", "deneme"],
         "kahraman": kah,
         "karakterler": [kah],
-        "sahneler": [sh(i) for i in range(1, 8)]
+        "sahneler": sahneler
     }
 
+
+# ============================================================
+# YENI KONU BULMA
+# ============================================================
 
 def konu_bul(haf):
     """Yeni konu, mekan ve kahraman bulur."""
@@ -570,26 +603,23 @@ def konu_bul(haf):
         for k in gecmis
     }
 
-    uyari = ""
-
-    for deneme in range(4):
-        havuz = [
-            m for m in MEKANLAR
-            if not any(
-                _norm(m) in u or (u and u in _norm(m))
-                for u in kullanilan
-            )
-        ]
-
-        ilham = (
-            ", ".join(
-                random.sample(havuz, min(6, len(havuz)))
-            )
-            if havuz else
-            "Daha once kullanilmamis farkli bir mekan bul."
+    havuz = [
+        m for m in MEKANLAR
+        if not any(
+            _norm(m) in u or (u and u in _norm(m))
+            for u in kullanilan
         )
+    ]
 
-        k = _normalize(gemini(f"""Sen, '{CFG['kanal_adi']}' adli YouTube kanalinin yaratici yonetmenisin.
+    if not havuz:
+        havuz = MEKANLAR[:]
+
+    ilham = ", ".join(
+        random.sample(havuz, min(6, len(havuz)))
+    )
+
+    prompt = f"""Sen, '{CFG['kanal_adi']}' adli YouTube kanalinin yaratici yonetmenisin.
+
 Kanalin konusu: 30 gun zombi salginda hayatta kalma.
 
 Bugunun videosu icin yeni ve bagimsiz bir konu bul.
@@ -602,8 +632,6 @@ Son kahramanlarin gorunumleri:
 
 Ilham havuzu:
 {ilham}
-
-{uyari}
 
 Kurallar:
 {KURALLAR}
@@ -626,62 +654,68 @@ SADECE JSON dondur:
 "kahraman":{{"ad":"","gorunum":"","kisilik":"","duygusal_cekirdek":""}},
 "yan_karakterler":[{{"ad":"","gorunum":""}}],
 "kapak_metni":"","kapak_prompt":"","aciklama":"","etiketler":[]}}
-"""))
+"""
 
-        kh = (
-            k.get("kahraman")
-            if isinstance(k.get("kahraman"), dict)
-            else {}
+    # Ayni promptu gereksiz yere tekrar tekrar gonderme.
+    k = _normalize(gemini(prompt))
+
+    kh = (
+        k.get("kahraman")
+        if isinstance(k.get("kahraman"), dict)
+        else {}
+    )
+
+    ok = bool(
+        k.get("baslik")
+        and k.get("mekan")
+        and kh.get("ad")
+        and kh.get("gorunum")
+    )
+
+    if not ok:
+        raise RuntimeError(
+            "Konu yaniti eksik. Baslik, mekan veya kahraman yok."
         )
 
-        ok = bool(
-            k.get("baslik")
-            and k.get("mekan")
-            and kh.get("ad")
-            and kh.get("gorunum")
+    mk = _norm(k.get("mekan"))
+
+    if any(
+        mk == u or (len(mk) > 5 and mk in u)
+        for u in kullanilan
+    ):
+        raise RuntimeError(
+            f"Onceki mekan tekrarlandi: {k.get('mekan')}"
         )
 
-        mk = _norm(k.get("mekan"))
+    if _norm(kh["ad"]) in kullanilan_adlar:
+        raise RuntimeError(
+            f"Onceki kahraman tekrarlandi: {kh['ad']}"
+        )
 
-        if ok and any(
-            mk == u or (len(mk) > 5 and mk in u)
-            for u in kullanilan
-        ):
-            ok = False
-            uyari = (
-                f"'{k.get('mekan')}' daha once islendi. "
-                "Tamamen farkli mekan sec."
-            )
+    return k
 
-        elif ok and _norm(kh["ad"]) in kullanilan_adlar:
-            ok = False
-            uyari = (
-                f"'{kh['ad']}' daha once kullanildi. "
-                "Baska isim sec."
-            )
 
-        if ok:
-            return k
-
-        log("Konu eksik veya tekrar, yeniden deneniyor.")
-        time.sleep(5)
-
-    raise SystemExit("Yeni konu uretilemedi.")
-
+# ============================================================
+# VIDEO SENARYOSU URETME
+# ============================================================
 
 def uret():
     """Senaryoyu olusturur ve JSON dosyasina kaydeder."""
+
+    global _yedek_modu
 
     haf = oku(HAFIZA, None) or {"konular": []}
 
     if KURU:
         yaz(OUT / "senaryo.json", kuru_senaryo())
+        log("[icerik] Kuru test senaryosu kaydedildi.")
         return
 
     n = int(CFG["bolum_sayisi"])
     per = int(CFG["sahne_per_bolum"])
 
     log("[icerik] Bugunun konusu araniyor.")
+
     konu = konu_bul(haf)
 
     kahraman = {
@@ -689,16 +723,18 @@ def uret():
         "gorunum": konu["kahraman"]["gorunum"].strip()
     }
 
-    kar = [kahraman] + [
-        {
-            "ad": y["ad"].strip(),
-            "gorunum": y["gorunum"].strip()
-        }
-        for y in (konu.get("yan_karakterler") or [])
-        if isinstance(y, dict)
-        and y.get("ad")
-        and y.get("gorunum")
-    ][:2]
+    kar = [kahraman]
+
+    for y in (konu.get("yan_karakterler") or [])[:2]:
+        if (
+            isinstance(y, dict)
+            and y.get("ad")
+            and y.get("gorunum")
+        ):
+            kar.append({
+                "ad": y["ad"].strip(),
+                "gorunum": y["gorunum"].strip()
+            })
 
     adlar = {k["ad"] for k in kar}
 
@@ -726,6 +762,10 @@ def uret():
     araliklar = gun_araliklari(n)
     n = len(araliklar)
 
+    # --------------------------------------------------------
+    # KISIM PLANI
+    # --------------------------------------------------------
+
     plan_prompt = f"""30 gunluk zombi hayatta kalma videosunun kisim planini yaz.
 
 Konu: {konuj}
@@ -746,31 +786,25 @@ Ortada buyuk bir kayip veya hata, sonda buyuk bir atilim olsun.
 SADECE JSON dondur:
 {{"kisimlar":[{{"gunler":"Gun 1","baslik":"",
 "ozet":"2 cumle","ana_sorun":"",
-"duygu_ani":"","kisim_sonu_surprizi":""}}]}}
+"duygu_ani":"","kisim_sonu_surprizi":""}}]}
 """
 
-    plan = {}
+    plan = _normalize(
+        gemini(plan_prompt),
+        "kisimlar"
+    )
 
-    for _ in range(3):
-        plan = _normalize(
-            gemini(plan_prompt),
-            "kisimlar"
+    kisimlar = [
+        b for b in plan.get("kisimlar", [])
+        if isinstance(b, dict)
+    ]
+
+    if len(kisimlar) < n:
+        raise RuntimeError(
+            f"Kisim plani eksik: {len(kisimlar)}/{n}"
         )
 
-        kisimlar = [
-            b for b in plan.get("kisimlar", [])
-            if isinstance(b, dict)
-        ]
-
-        if len(kisimlar) >= n:
-            plan["kisimlar"] = kisimlar[:n]
-            break
-
-        log("Kisim plani eksik, yeniden deneniyor.")
-        time.sleep(5)
-
-    else:
-        raise SystemExit("Kisim plani uretilemedi.")
+    plan["kisimlar"] = kisimlar[:n]
 
     sahneler = []
     son_satirlar = ""
@@ -781,7 +815,7 @@ SADECE JSON dondur:
         1
     ):
         log(
-            f"[icerik] kisim {i}/{n} "
+            f"[icerik] Kisim {i}/{n} "
             f"({_gun_yazi(g1, g2)}): {b.get('baslik', '')}"
         )
 
@@ -807,7 +841,7 @@ Onceki kisimdan son satirlar:
 {son_satirlar or 'Yok. Ilk cumle 8-12 kelimelik guclu bir kanca olsun.'}
 
 Kurallar:
-{KURALLAR}
+{KURALLER}
 
 Her sahne 22-30 kelimelik seslendirme metni olsun.
 2-3 kisa cumle kullan.
@@ -834,34 +868,23 @@ SADECE JSON dondur:
 "durum_notu":"Yemek, su, yara, ruh hali ve mekan durumu."}}
 """
 
-        sh = []
-        j = {}
+        j = _normalize(
+            gemini(kisim_prompt),
+            "sahneler"
+        )
 
-        for _ in range(3):
-            j = _normalize(
-                gemini(kisim_prompt),
-                "sahneler"
-            )
+        sh = [
+            s for s in j.get("sahneler", [])
+            if isinstance(s, dict)
+            and s.get("anlatim")
+            and s.get("gorsel")
+        ]
 
-            sh = [
-                s for s in j.get("sahneler", [])
-                if isinstance(s, dict)
-                and s.get("anlatim")
-                and s.get("gorsel")
-            ]
+        gereken = max(4, per // 2)
 
-            if len(sh) >= max(4, per // 2):
-                break
-
-            log(
-                f"Kisim {i} eksik ({len(sh)} sahne), "
-                "yeniden deneniyor."
-            )
-            time.sleep(5)
-
-        else:
-            raise SystemExit(
-                f"Kisim {i} cok kisa geldi ({len(sh)} sahne)."
+        if len(sh) < gereken:
+            raise RuntimeError(
+                f"Kisim {i} eksik sahne: {len(sh)}/{gereken}"
             )
 
         for s in sh:
@@ -873,25 +896,20 @@ SADECE JSON dondur:
             s["gun"] = min(max(g, g1), g2)
 
             d = _norm(s.get("duygu"))
-
-            s["duygu"] = (
-                d if d in DUYGULAR else "sakin"
-            )
+            s["duygu"] = d if d in DUYGULAR else "sakin"
 
             s["karakterler"] = [
                 a for a in (s.get("karakterler") or [])
                 if a in adlar
             ] or [kahraman["ad"]]
 
-        sahneler += sh
+        sahneler.extend(sh)
 
         son_satirlar = " ".join(
             s["anlatim"] for s in sh[-3:]
         )
 
         durum = j.get("durum_notu") or durum
-
-        time.sleep(5)
 
     senaryo = {
         k: konu.get(k)
@@ -963,3 +981,4 @@ def hafiza_short():
     if y and haf and haf.get("konular"):
         haf["konular"][-1]["short_id"] = y.get("short_id")
         yaz(HAFIZA, haf)
+        
