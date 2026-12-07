@@ -786,7 +786,7 @@ Ortada buyuk bir kayip veya hata, sonda buyuk bir atilim olsun.
 SADECE JSON dondur:
 {{"kisimlar":[{{"gunler":"Gun 1","baslik":"",
 "ozet":"2 cumle","ana_sorun":"",
-"duygu_ani":"","kisim_sonu_surprizi":""}}]}
+"duygu_ani":"","kisim_sonu_surprizi":""}}]}}
 """
 
     plan = _normalize(
