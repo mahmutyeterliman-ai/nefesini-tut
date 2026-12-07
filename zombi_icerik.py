@@ -1,12 +1,17 @@
 """Senaryo motoru: her gun BAGIMSIZ yeni bir '30 gun zombi salginda hayatta kal' videosu.
-Konu, mekan ve kahraman Gemini tarafindan bulunur; daha once islenenler hafizada tutulur ve tekrarlanmaz."""
+Konu, mekan ve kahraman Gemini tarafindan bulunur; daha once islenenler hafizada tutulur ve tekrarlanmaz.
+Gemini coker/kotasi dolarsa once OpenAI GPT'ye (OPENAI_API_KEY varsa), o da olmazsa Hugging Face metin modellerine gecilir."""
 import re, time, random, requests
 from ortak import *
 
 GK = os.environ.get("GEMINI_API_KEY", "")
+HF_TOKEN = os.environ.get("HF_TOKEN", "")
+OPENAI_KEY = os.environ.get("OPENAI_API_KEY", "")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 _model = os.environ.get("GEMINI_MODEL", "")
-GEMINI_SURE = int(os.environ.get("GEMINI_SURE", "300"))  # tek bir gemini() cagrisi icin toplam saniye siniri
+GEMINI_SURE = int(os.environ.get("GEMINI_SURE", "420"))  # tek bir gemini() cagrisi icin toplam saniye siniri
+HF_MODELLER = ["Qwen/Qwen2.5-72B-Instruct", "meta-llama/Llama-3.3-70B-Instruct"]  # son yedek
 
 DUYGULAR = ["sakin", "korku", "gerilim", "huzun", "umut", "heyecan", "saskinlik", "kararlilik", "espri"]
 
@@ -65,16 +70,81 @@ def _normalize(j, anahtar=None):
     return j if isinstance(j, dict) else {}
 
 
-_modeller, _idx = [], 0
+def _json_ayikla(t):
+    """Model JSON'un etrafina yazi/kod blogu koyarsa ilk { ... son } arasini alir."""
+    t = re.sub(r"^```(?:json)?|```$", "", (t or "").strip(), flags=re.M).strip()
+    try:
+        return json.loads(t)
+    except Exception:
+        a, b = t.find("{"), t.rfind("}")
+        if a >= 0 and b > a:
+            return json.loads(t[a:b + 1])
+        raise
+
+
+def openai_metin(prompt):
+    """Gemini calismazsa ilk yedek: OpenAI GPT. JSON dondurur."""
+    r = requests.post("https://api.openai.com/v1/chat/completions",
+                      headers={"Authorization": f"Bearer {OPENAI_KEY}"},
+                      json={"model": OPENAI_MODEL, "temperature": 0.9,
+                            "response_format": {"type": "json_object"},
+                            "messages": [{"role": "system", "content": "Sadece gecerli JSON dondur. JSON disinda hicbir sey yazma."},
+                                         {"role": "user", "content": prompt}]},
+                      timeout=180)
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:120]}")
+    return _json_ayikla(r.json()["choices"][0]["message"]["content"])
+
+
+def hf_metin(prompt):
+    """Son yedek: Hugging Face metin modelleri (HF_TOKEN gerekir). JSON dondurur."""
+    if not HF_TOKEN:
+        raise SystemExit("Gemini ve OpenAI basarisiz, HF_TOKEN da yok, yedek model kullanilamadi.")
+    from huggingface_hub import InferenceClient
+    son = None
+    for m in HF_MODELLER:
+        for d in range(2):
+            try:
+                r = InferenceClient(provider="auto", api_key=HF_TOKEN, timeout=150).chat_completion(
+                    model=m, max_tokens=8000, temperature=0.9,
+                    messages=[{"role": "system", "content": "Sadece gecerli JSON dondur. JSON disinda hicbir sey yazma."},
+                              {"role": "user", "content": prompt}])
+                return _json_ayikla(r.choices[0].message.content)
+            except Exception as e:
+                son = f"{m}: {str(e)[:120]}"
+                log(f"   [HF-metin] {son}")
+                if any(x in str(e) for x in ("401", "402", "403")):
+                    break  # yetki/kredi sorunu: ayni modeli tekrar denemenin anlami yok
+                time.sleep(5)
+    raise SystemExit(f"Gemini, OpenAI ve Hugging Face yedegi basarisiz: {son}")
+
+
+def yedek_metin(prompt):
+    """Once OpenAI (anahtar varsa), olmazsa Hugging Face."""
+    if OPENAI_KEY:
+        try:
+            return openai_metin(prompt)
+        except Exception as e:
+            log(f"   [OpenAI] hata: {str(e)[:120]}, Hugging Face deneniyor")
+    return hf_metin(prompt)
+
+
+_modeller, _idx, _yedek_modu = [], 0, False
 
 
 def gemini(prompt, deneme=14):
     """Model yogunsa (503/500), kota dolarsa (429), zaman asimina ugrarsa ya da bulunamazsa HEMEN siradaki modele gecer.
-    Calisan model sonraki cagrilarda da kullanilir. Toplam GEMINI_SURE saniyeyi asarsa vazgecer."""
-    global _idx
-    bitis = time.time() + GEMINI_SURE
+    Calisan model sonraki cagrilarda da kullanilir. Sure (GEMINI_SURE) asilirsa yedege (GPT, sonra Hugging Face) gecer.
+    Bir kez yedege gecildiyse sonraki cagrilarda Gemini'ye sadece 60 sn sans verilir."""
+    global _idx, _yedek_modu
+    bitis = time.time() + (60 if _yedek_modu else GEMINI_SURE)
     if not _modeller:
-        _modeller.extend(model_listesi()); log("Gemini modelleri (sirayla denenir):", ", ".join(_modeller))
+        try:
+            _modeller.extend(model_listesi()); log("Gemini modelleri (sirayla denenir):", ", ".join(_modeller))
+        except (Exception, SystemExit) as e:
+            log(f"[gemini] model listesi alinamadi ({str(e)[:100]}), yedek modele geciliyor")
+            _yedek_modu = True
+            return yedek_metin(prompt)
     govde = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.95}}
     son = None
     for i in range(deneme):
@@ -101,7 +171,9 @@ def gemini(prompt, deneme=14):
             son = f"{m}: zaman asimi"; _idx += 1; log(f"   [{m}] zaman asimi, siradaki model deneniyor")
         except Exception as e:
             son = f"{m}: {e}"; time.sleep(5)
-    raise SystemExit(f"Gemini basarisiz ({GEMINI_SURE}s sinir): {son}")
+    log(f"[gemini] basarisiz ({son}), yedek modele geciliyor ({'GPT' if OPENAI_KEY else 'Hugging Face'})")
+    _yedek_modu = True
+    return yedek_metin(prompt)
 
 
 def gun_araliklari(n):
@@ -235,48 +307,4 @@ SADECE su JSON'u dondur: {{"sahneler":[{{"anlatim":"","gorsel":"","karakterler":
             log(f"   kisim {i} eksik/yanlis format ({len(sh)} sahne), yeniden deneniyor")
             time.sleep(10)
         else:
-            raise SystemExit(f"Kisim {i} cok kisa geldi ({len(sh)} sahne).")
-        for s in sh:
-            try:
-                g = int(s.get("gun"))
-            except (TypeError, ValueError):
-                g = g1
-            s["gun"] = min(max(g, g1), g2)
-            d = _norm(s.get("duygu"))
-            s["duygu"] = d if d in DUYGULAR else "sakin"
-            s["karakterler"] = [a for a in (s.get("karakterler") or []) if a in adlar] or [kahraman["ad"]]
-        sahneler += sh
-        son_satirlar = " ".join(s["anlatim"] for s in sh[-3:])
-        durum = j.get("durum_notu") or durum
-        time.sleep(12)
-
-    senaryo = {k: konu.get(k) for k in ("baslik", "mekan", "konu_ozeti", "kapak_metni", "kapak_prompt", "aciklama", "etiketler")}
-    senaryo.update({"kahraman": kahraman, "karakterler": kar, "sahneler": sahneler})
-    yaz(OUT / "senaryo.json", senaryo)
-    log(f"[icerik] {len(sahneler)} sahne, ~{sum(len(s['anlatim'].split()) for s in sahneler)} kelime")
-
-
-def hafiza_isle():
-    """Video yuklendikten (ya da yayin icin planlandiktan) sonra cagrilir: konuyu hafizaya ekler, tekrarlanmasin."""
-    s = oku(OUT / "senaryo.json", None)
-    if not s:
-        return
-    haf = oku(HAFIZA, None) or {"konular": []}
-    y = oku(OUT / "yuklenen.json", None) or {}
-    bugun = simdi().date().isoformat()
-    haf.setdefault("konular", []).append({
-        "tarih": bugun, "baslik": s.get("baslik"), "mekan": s.get("mekan"), "kahraman": (s.get("kahraman") or {}).get("ad"),
-        "gorunum": (s.get("kahraman") or {}).get("gorunum"), "video_id": y.get("video_id"), "yayin": y.get("yayin")})
-    haf["konular"] = haf["konular"][-400:]
-    haf["son_yayin_gunu"] = bugun
-    yaz(HAFIZA, haf)
-    log(f"[hafiza] '{s.get('baslik')}' hafizaya eklendi (toplam {len(haf['konular'])} konu)")
-
-
-def hafiza_short():
-    """Shorts yuklendikten sonra: son konu kaydina short_id ekler."""
-    y = oku(OUT / "short_yuklenen.json", None)
-    haf = oku(HAFIZA, None)
-    if y and haf and haf.get("konular"):
-        haf["konular"][-1]["short_id"] = y.get("short_id")
-        yaz(HAFIZA, haf)
+            raise Sy
