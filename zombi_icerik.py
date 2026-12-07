@@ -1,6 +1,5 @@
-
 """Hayatta Kal: 30 gunluk zombi senaryosu uretim motoru.
-Gemini kota hatasinda yedek yapay zeka saglayicilarina gecer.
+Gemini tek model dener; hata olursa yedek yapay zeka servislerine gecer.
 """
 import re
 import time
@@ -11,21 +10,26 @@ from ortak import *
 GK = os.environ.get("GEMINI_API_KEY", "")
 HF_TOKEN = os.environ.get("HF_TOKEN", "")
 GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+
 GH_MODELLER = [
     "openai/gpt-4.1-mini",
     "openai/gpt-4o-mini",
     "meta/Llama-3.3-70B-Instruct"
 ]
+
 GROQ_KEY = os.environ.get("GROQ_API_KEY", "")
 GROQ_MODELLER = [
     "llama-3.3-70b-versatile",
     "llama-3.1-8b-instant"
 ]
+
 OPENAI_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+
 BASE = "https://generativelanguage.googleapis.com/v1beta"
-_model = os.environ.get("GEMINI_MODEL", "")
+_model = os.environ.get("GEMINI_MODEL", "").strip()
 GEMINI_SURE = int(os.environ.get("GEMINI_SURE", "420"))
+
 HF_MODELLER = [
     "Qwen/Qwen2.5-72B-Instruct",
     "meta-llama/Llama-3.3-70B-Instruct"
@@ -91,11 +95,17 @@ KURALLAR = """- Dil: Turkce, konusma diliyle, kisa ve vurucu cumleler.
 
 
 def model_listesi():
-    """Gemini modellerini bulur."""
+    """Gemini icin yalnizca tek, en yeni kararlı Flash modelini bulur."""
+
+    # Kullanici GEMINI_MODEL belirlediyse sadece onu kullan.
+    if _model:
+        log(f"[gemini] Sabit model kullanilacak: {_model}")
+        return [_model]
+
     r = requests.get(
         f"{BASE}/models",
         params={"pageSize": 200, "key": GK},
-        timeout=60
+        timeout=30
     )
     r.raise_for_status()
 
@@ -105,29 +115,25 @@ def model_listesi():
         if "generateContent" in m.get("supportedGenerationMethods", [])
         and re.search(r"gemini-[\d.]+-flash", m["name"])
         and not re.search(
-            r"lite|image|tts|live|audio|embed|thinking|robotics|computer",
-            m["name"]
+            r"lite|image|tts|live|audio|embed|thinking|robotics|computer|preview|exp",
+            m["name"],
+            re.I
         )
     ]
 
     if not modeller:
-        raise RuntimeError("Uygun Gemini modeli bulunamadi.")
+        raise RuntimeError("Uygun kararlı Gemini Flash modeli bulunamadi.")
 
-    modeller.sort(
-        key=lambda n: float(
-            re.search(r"gemini-([\d.]+)", n).group(1)
-        ) * 10 - (
-            3 if re.search("preview|exp", n) else 0
-        ),
-        reverse=True
-    )
+    def surum(m):
+        eslesme = re.search(r"gemini-([\d.]+)", m)
+        return tuple(int(x) for x in eslesme.group(1).split("."))
 
-    modeller = modeller[:5]
+    modeller.sort(key=surum, reverse=True)
 
-    if _model and _model not in modeller:
-        modeller.insert(0, _model)
+    secilen = modeller[0]
+    log(f"[gemini] Yalnizca bu model denenecek: {secilen}")
 
-    return modeller
+    return [secilen]
 
 
 def _normalize(j, anahtar=None):
@@ -165,7 +171,7 @@ def github_metin(prompt):
     son = None
 
     for m in GH_MODELLER:
-        for _ in range(2):
+        try:
             r = requests.post(
                 "https://models.github.ai/inference/chat/completions",
                 headers={
@@ -186,30 +192,33 @@ def github_metin(prompt):
                         {"role": "user", "content": prompt}
                     ]
                 },
-                timeout=120
+                timeout=90
             )
 
             if r.status_code == 200:
-                return _json_ayikla(
-                    r.json()["choices"][0]["message"]["content"]
-                )
+                veri = r.json()
+                icerik = veri["choices"][0]["message"]["content"]
+
+                if not icerik:
+                    raise ValueError("GitHub bos yanit dondurdu.")
+
+                return _json_ayikla(icerik)
 
             son = f"{m}: HTTP {r.status_code} {r.text[:100]}"
 
             if r.status_code == 429:
                 try:
-                    bekle = float(r.headers.get("retry-after", 20))
-                except ValueError:
-                    bekle = 20
+                    bekle = float(r.headers.get("retry-after", 15))
+                except (ValueError, TypeError):
+                    bekle = 15
 
-                if bekle > 60:
-                    break
+                if bekle <= 30:
+                    time.sleep(bekle + 1)
 
-                time.sleep(bekle + 1)
                 continue
 
-            if r.status_code in (500, 502, 503):
-                time.sleep(5)
+            if r.status_code in (500, 502, 503, 504):
+                time.sleep(3)
                 continue
 
             if r.status_code in (401, 403):
@@ -217,7 +226,9 @@ def github_metin(prompt):
                     f"{son} (models: read iznini kontrol et)"
                 )
 
-            break
+        except Exception as e:
+            son = f"{m}: {str(e)[:120]}"
+            log(f"[GitHub Models] {son}")
 
     raise RuntimeError(son or "GitHub Models basarisiz")
 
@@ -227,7 +238,7 @@ def groq_metin(prompt):
     son = None
 
     for m in GROQ_MODELLER:
-        for _ in range(3):
+        try:
             r = requests.post(
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={
@@ -246,13 +257,17 @@ def groq_metin(prompt):
                         {"role": "user", "content": prompt}
                     ]
                 },
-                timeout=120
+                timeout=90
             )
 
             if r.status_code == 200:
-                return _json_ayikla(
-                    r.json()["choices"][0]["message"]["content"]
-                )
+                veri = r.json()
+                icerik = veri["choices"][0]["message"]["content"]
+
+                if not icerik:
+                    raise ValueError("Groq bos yanit dondurdu.")
+
+                return _json_ayikla(icerik)
 
             son = f"{m}: HTTP {r.status_code} {r.text[:100]}"
 
@@ -265,25 +280,29 @@ def groq_metin(prompt):
                 bekle = (
                     int(w.group(1) or 0) * 60
                     + float(w.group(2) or 0)
-                ) if w else 15
+                ) if w else 10
 
-                if bekle > 45:
-                    break
+                if bekle <= 30:
+                    time.sleep(bekle + 1)
 
-                time.sleep(bekle + 1)
                 continue
 
-            if r.status_code in (500, 502, 503):
-                time.sleep(5)
+            if r.status_code in (500, 502, 503, 504):
+                time.sleep(3)
                 continue
 
-            break
+        except Exception as e:
+            son = f"{m}: {str(e)[:120]}"
+            log(f"[Groq] {son}")
 
     raise RuntimeError(son or "Groq basarisiz")
 
 
 def openai_metin(prompt):
     """OpenAI yedegi."""
+    if not OPENAI_KEY:
+        raise RuntimeError("OPENAI_API_KEY tanimli degil.")
+
     r = requests.post(
         "https://api.openai.com/v1/chat/completions",
         headers={
@@ -301,17 +320,21 @@ def openai_metin(prompt):
                 {"role": "user", "content": prompt}
             ]
         },
-        timeout=180
+        timeout=120
     )
 
     if r.status_code != 200:
         raise RuntimeError(
-            f"HTTP {r.status_code}: {r.text[:120]}"
+            f"HTTP {r.status_code}: {r.text[:150]}"
         )
 
-    return _json_ayikla(
-        r.json()["choices"][0]["message"]["content"]
-    )
+    veri = r.json()
+    icerik = veri["choices"][0]["message"]["content"]
+
+    if not icerik:
+        raise RuntimeError("OpenAI bos yanit dondurdu.")
+
+    return _json_ayikla(icerik)
 
 
 def hf_metin(prompt):
@@ -324,63 +347,76 @@ def hf_metin(prompt):
     son = None
 
     for m in HF_MODELLER:
-        for _ in range(2):
-            try:
-                r = InferenceClient(
-                    provider="auto",
-                    api_key=HF_TOKEN,
-                    timeout=150
-                ).chat_completion(
-                    model=m,
-                    max_tokens=8000,
-                    temperature=0.9,
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": "Sadece gecerli JSON dondur."
-                        },
-                        {"role": "user", "content": prompt}
-                    ]
-                )
+        try:
+            r = InferenceClient(
+                provider="auto",
+                api_key=HF_TOKEN,
+                timeout=90
+            ).chat_completion(
+                model=m,
+                max_tokens=8000,
+                temperature=0.9,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "Sadece gecerli JSON dondur."
+                    },
+                    {"role": "user", "content": prompt}
+                ]
+            )
 
-                return _json_ayikla(
-                    r.choices[0].message.content
-                )
+            icerik = r.choices[0].message.content
 
-            except Exception as e:
-                son = f"{m}: {str(e)[:120]}"
-                log(f"   [HF-metin] {son}")
+            if not icerik:
+                raise RuntimeError("Hugging Face bos yanit dondurdu.")
 
-                if any(x in str(e) for x in ("401", "402", "403")):
-                    break
+            return _json_ayikla(icerik)
 
-                time.sleep(5)
+        except Exception as e:
+            son = f"{m}: {str(e)[:120]}"
+            log(f"[HF-metin] {son}")
+
+            if any(x in str(e) for x in ("401", "402", "403")):
+                break
+
+            time.sleep(2)
 
     raise RuntimeError(f"Hugging Face basarisiz: {son}")
 
 
 def yedek_metin(prompt):
-    """Yedek yapay zeka servislerini sirayla dener."""
+    """Yedek servisleri sirayla dener: OpenAI, GitHub, Groq, HF."""
 
-    if GH_TOKEN:
+    servisler = [
+        ("OpenAI", OPENAI_KEY, openai_metin),
+        ("GitHub Models", GH_TOKEN, github_metin),
+        ("Groq", GROQ_KEY, groq_metin),
+        ("Hugging Face", HF_TOKEN, hf_metin)
+    ]
+
+    hatalar = []
+
+    for ad, anahtar, fonksiyon in servisler:
+        if not anahtar:
+            log(f"[yedek] {ad} anahtari yok, atlaniyor.")
+            continue
+
+        log(f"[yedek] {ad} deneniyor.")
+
         try:
-            return github_metin(prompt)
-        except Exception as e:
-            log("[GitHub Models] hata:", str(e)[:150])
+            sonuc = fonksiyon(prompt)
+            log(f"[yedek] {ad} basarili.")
+            return sonuc
 
-    if GROQ_KEY:
-        try:
-            return groq_metin(prompt)
         except Exception as e:
-            log("[Groq] hata:", str(e)[:150])
+            hata = str(e)[:180]
+            hatalar.append(f"{ad}: {hata}")
+            log(f"[yedek] {ad} basarisiz: {hata}")
 
-    if OPENAI_KEY:
-        try:
-            return openai_metin(prompt)
-        except Exception as e:
-            log("[OpenAI] hata:", str(e)[:120])
-
-    return hf_metin(prompt)
+    raise RuntimeError(
+        "Tum yapay zeka servisleri basarisiz: "
+        + " | ".join(hatalar)
+    )
 
 
 _modeller = []
@@ -388,120 +424,62 @@ _idx = 0
 _yedek_modu = False
 
 
-def gemini(prompt, deneme=14):
-    """Gemini hata yonetimi. 429 durumunda donguyu keser."""
+def gemini(prompt, deneme=1):
+    """Gemini tek model dener. Basarisizsa dogrudan yedeklere gecer."""
 
-    global _idx, _yedek_modu
+    global _modeller, _yedek_modu
 
     if _yedek_modu:
         return yedek_metin(prompt)
 
     if not GK:
-        log("[gemini] API anahtari yok, yedek modele geciliyor.")
+        log("[gemini] API anahtari yok, yedek servislere geciliyor.")
         _yedek_modu = True
         return yedek_metin(prompt)
 
-    if not _modeller:
-        try:
-            _modeller.extend(model_listesi())
-            log(
-                "Gemini modelleri:",
-                ", ".join(_modeller)
-            )
-        except (Exception, SystemExit) as e:
-            log("[gemini] Model listesi alinamadi:", str(e)[:120])
-            _yedek_modu = True
-            return yedek_metin(prompt)
+    try:
+        if not _modeller:
+            _modeller = model_listesi()
 
-    govde = {
-        "contents": [
-            {"parts": [{"text": prompt}]}
-        ],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "temperature": 0.95
+        # Liste tek modelden olusur. Diger Gemini surumleri denenmez.
+        m = _modeller[0]
+
+        log(f"[gemini] Tek deneme yapilacak model: {m}")
+
+        govde = {
+            "contents": [
+                {"parts": [{"text": prompt}]}
+            ],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.95
+            }
         }
-    }
 
-    son = None
-    bitis = time.time() + max(30, min(GEMINI_SURE, 180))
-    adet = min(len(_modeller), max(1, deneme))
+        r = requests.post(
+            f"{BASE}/models/{m}:generateContent",
+            params={"key": GK},
+            json=govde,
+            timeout=max(10, min(GEMINI_SURE, 120))
+        )
 
-    for _ in range(adet):
-        kalan = bitis - time.time()
+        if r.status_code == 200:
+            veri = r.json()
+            metin = veri["candidates"][0]["content"]["parts"][0]["text"]
+            sonuc = _json_ayikla(metin)
 
-        if kalan <= 3:
-            son = son or "Gemini sure siniri doldu"
-            break
+            log(f"[gemini] {m} basarili.")
+            return sonuc
 
-        m = _modeller[_idx % len(_modeller)]
+        hata = f"{m}: HTTP {r.status_code} {r.text[:180]}"
+        log(f"[gemini] Tek deneme basarisiz: {hata}")
 
-        try:
-            r = requests.post(
-                f"{BASE}/models/{m}:generateContent",
-                params={"key": GK},
-                json=govde,
-                timeout=max(5, min(45, kalan))
-            )
+    except Exception as e:
+        hata = str(e)[:180]
+        log(f"[gemini] Tek model hatasi: {hata}")
 
-            if r.status_code == 200:
-                try:
-                    veri = r.json()
-                    metin = veri["candidates"][0]["content"]["parts"][0]["text"]
-                    return _json_ayikla(metin)
-
-                except (KeyError, IndexError, TypeError, ValueError) as e:
-                    son = f"{m}: JSON okunamadi: {str(e)[:100]}"
-                    log(f"[{m}] Yanit okunamadi.")
-                    _idx += 1
-                    continue
-
-            son = f"{m}: HTTP {r.status_code} {r.text[:160]}"
-
-            if r.status_code == 429:
-                log(f"[{m}] HTTP 429: Gemini kotasi sinirlandi.")
-                log("[gemini] Diger Gemini modelleri atlandi.")
-                break
-
-            if r.status_code in (500, 502, 503, 504):
-                log(f"[{m}] HTTP {r.status_code}, diger model deneniyor.")
-                _idx += 1
-                continue
-
-            if r.status_code == 404:
-                log(f"[{m}] Model bulunamadi.")
-                _idx += 1
-                continue
-
-            log(f"[{m}] HTTP {r.status_code}, Gemini durduruldu.")
-            break
-
-        except requests.exceptions.Timeout:
-            son = f"{m}: zaman asimi"
-            log(f"[{m}] Zaman asimi, siradaki model deneniyor.")
-            _idx += 1
-
-        except requests.exceptions.RequestException as e:
-            son = f"{m}: baglanti hatasi: {str(e)[:100]}"
-            log(f"[{m}] Baglanti hatasi.")
-            _idx += 1
-
-        except Exception as e:
-            son = f"{m}: {str(e)[:120]}"
-            log(f"[{m}] Beklenmeyen hata.")
-            break
-
-    yedek_adi = (
-        "GitHub Models" if GH_TOKEN else
-        "Groq" if GROQ_KEY else
-        "OpenAI" if OPENAI_KEY else
-        "Hugging Face"
-    )
-
-    log(
-        f"[gemini] Gemini basarisiz ({son}), "
-        f"{yedek_adi} yedegine geciliyor."
-    )
+    log("[gemini] Baska Gemini modeli denenmeyecek.")
+    log("[gemini] Dogrudan OpenAI yedegine geciliyor.")
 
     _yedek_modu = True
     return yedek_metin(prompt)
@@ -985,4 +963,3 @@ def hafiza_short():
     if y and haf and haf.get("konular"):
         haf["konular"][-1]["short_id"] = y.get("short_id")
         yaz(HAFIZA, haf)
-    
