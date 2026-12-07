@@ -405,6 +405,218 @@ def hf_metin(prompt):
         ]
     )
 
+# ============================================================
+# YEDEK SERVISLER
+# ============================================================
+
+SAMBANOVA_KEY = os.environ.get("SAMBANOVA_API_KEY", "").strip()
+
+
+def sambanova_metin(prompt):
+    """SambaNova API yedegi."""
+
+    if not SAMBANOVA_KEY:
+        raise RuntimeError("SAMBANOVA_API_KEY bulunamadi.")
+
+    base_url = "https://api.sambanova.ai/v1"
+    headers = {
+        "Authorization": f"Bearer {SAMBANOVA_KEY}",
+        "Content-Type": "application/json"
+    }
+
+    # Hesabin destekledigi modelleri al.
+    r = requests.get(
+        f"{base_url}/models",
+        headers=headers,
+        timeout=30
+    )
+
+    if r.status_code != 200:
+        raise RuntimeError(
+            f"SambaNova model listesi HTTP {r.status_code}: "
+            f"{r.text[:300]}"
+        )
+
+    modeller = r.json().get("data", [])
+    model_ids = [
+        m.get("id")
+        for m in modeller
+        if isinstance(m, dict) and m.get("id")
+    ]
+
+    if not model_ids:
+        raise RuntimeError("SambaNova kullanilabilir model dondurmedi.")
+
+    tercih = [
+        "GLM-5.3",
+        "Meta-Llama-3.3-70B-Instruct",
+        "gpt-oss-120b",
+        "DeepSeek-V3.1"
+    ]
+
+    model = next(
+        (m for m in tercih if m in model_ids),
+        model_ids[0]
+    )
+
+    log(f"[SambaNova] Model: {model}")
+
+    veri = _post_json(
+        f"{base_url}/chat/completions",
+        headers,
+        {
+            "model": model,
+            "temperature": 0.7,
+            "max_tokens": 7000,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Sen profesyonel bir senaryo yazarisin. "
+                        "Sadece gecerli JSON dondur. "
+                        "Markdown veya aciklama ekleme."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ]
+        },
+        timeout=150
+    )
+
+    return _json_ayikla(_yanit_metni(veri))
+
+
+def github_metin(prompt):
+    """GitHub Models yedegi."""
+
+    if not GH_TOKEN:
+        raise RuntimeError("GITHUB_TOKEN bulunamadi.")
+
+    veri = _post_json(
+        "https://models.github.ai/inference/chat/completions",
+        {
+            "Authorization": f"Bearer {GH_TOKEN}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"
+        },
+        {
+            "model": GH_MODEL,
+            "temperature": 0.8,
+            "max_tokens": 6000,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Sadece gecerli JSON dondur."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ]
+        },
+        timeout=90
+    )
+
+    return _json_ayikla(_yanit_metni(veri))
+
+
+def groq_metin(prompt):
+    """Groq yedegi."""
+
+    if not GROQ_KEY:
+        raise RuntimeError("GROQ_API_KEY bulunamadi.")
+
+    veri = _post_json(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+            "Authorization": f"Bearer {GROQ_KEY}"
+        },
+        {
+            "model": GROQ_MODEL,
+            "temperature": 0.8,
+            "max_tokens": 6000,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Sadece gecerli JSON dondur."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ]
+        },
+        timeout=90
+    )
+
+    return _json_ayikla(_yanit_metni(veri))
+
+
+def openai_metin(prompt):
+    """OpenAI yedegi."""
+
+    if not OPENAI_KEY:
+        raise RuntimeError("OPENAI_API_KEY bulunamadi.")
+
+    veri = _post_json(
+        "https://api.openai.com/v1/chat/completions",
+        {
+            "Authorization": f"Bearer {OPENAI_KEY}"
+        },
+        {
+            "model": OPENAI_MODEL,
+            "temperature": 0.8,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Sadece gecerli JSON dondur."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ]
+        },
+        timeout=90
+    )
+
+    return _json_ayikla(_yanit_metni(veri))
+
+
+def hf_metin(prompt):
+    """Hugging Face yedegi."""
+
+    if not HF_TOKEN:
+        raise RuntimeError("HF_TOKEN bulunamadi.")
+
+    from huggingface_hub import InferenceClient
+
+    client = InferenceClient(
+        provider="auto",
+        api_key=HF_TOKEN,
+        timeout=90
+    )
+
+    cevap = client.chat_completion(
+        model="Qwen/Qwen2.5-72B-Instruct",
+        max_tokens=6000,
+        temperature=0.8,
+        messages=[
+            {
+                "role": "system",
+                "content": "Sadece gecerli JSON dondur."
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ]
+    )
+
     metin = cevap.choices[0].message.content
 
     if not metin:
@@ -414,28 +626,34 @@ def hf_metin(prompt):
 
 
 def yedek_metin(prompt):
-    """Mevcut anahtarlara gore yedek servisleri dener."""
+    """Yedek servisleri belirlenen sirayla dener."""
 
     servisler = []
 
-    # Ucretsiz/aktif olabilecek servisler once.
-    if GROQ_KEY:
-        servisler.append(("Groq", groq_metin))
+    # 1. SambaNova
+    if SAMBANOVA_KEY:
+        servisler.append(("SambaNova", sambanova_metin))
 
-    if GH_TOKEN:
-        servisler.append(("GitHub Models", github_metin))
-
-    # Bunlar varsayilan olarak kapali.
+    # 2. OpenAI (etkinlestirilmisse)
     if OPENAI_ENABLED and OPENAI_KEY:
         servisler.append(("OpenAI", openai_metin))
 
+    # 3. Groq
+    if GROQ_KEY:
+        servisler.append(("Groq", groq_metin))
+
+    # 4. Hugging Face (etkinlestirilmisse)
     if HF_ENABLED and HF_TOKEN:
         servisler.append(("Hugging Face", hf_metin))
 
+    # 5. GitHub Models
+    if GH_TOKEN:
+        servisler.append(("GitHub Models", github_metin))
+
     if not servisler:
         raise RuntimeError(
-            "Kullanilabilir yedek servis yok. "
-            "Groq veya GitHub anahtarini kontrol et."
+            "Kullanilabilir yedek servis bulunamadi. "
+            "API anahtarlarini kontrol et."
         )
 
     hatalar = []
@@ -449,7 +667,7 @@ def yedek_metin(prompt):
             return sonuc
 
         except Exception as e:
-            hata = str(e)[:250]
+            hata = str(e)[:300]
             hatalar.append(f"{ad}: {hata}")
             log(f"[yedek] {ad} basarisiz: {hata}")
 
