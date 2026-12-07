@@ -1,3 +1,4 @@
+
 name: Nefesini Tut - Gunluk Video
 
 on:
@@ -33,6 +34,7 @@ jobs:
       TZ: Europe/Istanbul
       YUKLE: ${{ inputs.yukle || 'evet' }}
       ZORLA: ${{ inputs.zorla || 'hayir' }}
+
     steps:
       - uses: actions/checkout@v5
 
@@ -70,12 +72,10 @@ jobs:
       - name: Video uret
         if: env.DEVAM == 'evet'
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python zombi_video.py
 
       - name: Sonucu sakla
