@@ -1,16 +1,140 @@
+
 {
   "kanal_adi": "Nefesini Tut",
   "gizlilik": "public",
   "kategori": "24",
+
   "bolum_sayisi": 8,
   "sahne_per_bolum": 9,
+
+  "hedef_video_suresi_sn": 900,
+  "minimum_video_suresi_sn": 870,
+  "maksimum_video_suresi_sn": 930,
+
+  "gorsel_butce": 70,
+  "min_cekim_sn": 2.0,
   "kesim_saniye": 4.5,
-  "ses_hizi": 0.95,
   "gorsel_grup": 2,
+
+  "ses_hizi": 0.95,
   "fon_ses": 0.10,
+
+  "shorts_min_sure_sn": 15,
+  "shorts_max_sure_sn": 20,
+  "shorts_dikey_genislik": 1080,
+  "shorts_dikey_yukseklik": 1920,
+
+  "ana_karakter": {
+    "sabit": true,
+    "ad": "Mert",
+    "cinsiyet": "erkek",
+    "gorunum": "An original minimalist male cartoon survivor, perfectly round white head, clean thick dark outline, two expressive black eyes, small simple mouth, distinctive dark red baseball cap, dark navy blue jacket, charcoal trousers, black shoes, dark blue survival backpack. Slim stick-figure body, recognizable silhouette, consistent proportions and clothing in every scene.",
+    "degistirilemez_ozellikler": [
+      "erkek karakter",
+      "yuvarlak beyaz kafa",
+      "kirmizi sapka",
+      "lacivert mont",
+      "koyu renk pantolon",
+      "sirt cantasi",
+      "ince cizgi film vucudu",
+      "iki siyah goz"
+    ]
+  },
+
+  "karakter_kurallari": {
+    "insan_karakterler_sadece_erkek": true,
+    "kadin_karakter_yasak": true,
+    "kiz_cocuk_karakter_yasak": true,
+    "ana_karakter_her_bolumde_ayni": true,
+    "ana_karakter_gorunumu_korunacak": true,
+    "yan_karakterler": "Yalnizca erkek insan karakterler veya hayvanlar",
+    "zombi_rengi": "yesil ve gri-yesil tonlari"
+  },
+
+  "hayatta_kalma": {
+    "aktif": true,
+    "takip_edilecek_degerler": [
+      "su",
+      "yemek",
+      "saglik",
+      "enerji",
+      "uyku",
+      "moral",
+      "pil",
+      "yakit",
+      "barinak_guvenligi",
+      "ilac"
+    ],
+    "baslangic_su_litre": 20,
+    "gunluk_su_ihtiyaci_litre": 2.5,
+    "stoklar_senaryoya_gore_hesaplanacak": true,
+    "tuketim_her_gun_guncellenecek": true,
+    "stoklar_negatif_olamaz": true,
+    "ekran_gostergesi": true,
+    "gosterge_konumu": "sol_ust",
+    "gosterge_yapay_zeka_gorseline_cizdirilmeyecek": true
+  },
+
+  "hikaye": {
+    "otomatik_konu_secimi": true,
+    "konu_tekrari_engellenecek": true,
+    "hikaye_turleri": [
+      "zombi salgini",
+      "uzayli istilasi",
+      "bitmeyen yagmur",
+      "devamli firtina",
+      "buzul cagi",
+      "asiri sicaklik",
+      "nukleer felaket",
+      "elektriklerin kesilmesi",
+      "deniz seviyesinin yukselmesi",
+      "gizemli yaratiklar",
+      "dogal afet",
+      "yeraltinda hayatta kalma",
+      "issiz adada hayatta kalma",
+      "bilim kurgu felaketleri",
+      "doganin degismesi"
+    ],
+    "her_hikayenin_basi_olacak": true,
+    "her_hikayenin_gelisimi_olacak": true,
+    "her_hikayenin_tamamlanmis_finali_olacak": true,
+    "gercek_bilgiler_kullanilacak": true,
+    "uydurma_bilimsel_bilgi_yasak": true,
+    "ilk_30_saniye_guclu_giris": true
+  },
+
+  "video": {
+    "yatay_genislik": 1920,
+    "yatay_yukseklik": 1080,
+    "fps": 25,
+    "sahne_ses_senkronu": true,
+    "bos_siyah_ekran_yasak": true,
+    "gorseller_sahneye_uygun_olmali": true,
+    "kamera_hareketleri": true,
+    "altyazi": true,
+    "gun_gostergesi": true
+  },
+
+  "shorts": {
+    "her_uzun_videoya_bir_tanitim": true,
+    "uzun_videodan_sahne_sec": true,
+    "finali_spoiler_verme": true,
+    "yeni_bolum_yayinda_mesaji": true,
+    "ilgili_uzun_video_linki": true,
+    "otomatik_yukleme": true
+  },
+
   "yayin_saati": 20,
   "son_saat": 22,
   "planla_pay_dk": 20,
-  "uretim_tahmin_dk": 80,
-  "stil": "2D cartoon illustration in the style of a popular animated survival story YouTube channel: hand-painted textured painterly backgrounds with soft cinematic lighting and slightly muted warm colors, thick dark outlines. Human characters are minimalist stick-figure style: a perfectly round plain white head with thin dark outline, two small black dot eyes, simple very expressive eyebrows, tiny mouth, sweat drops when scared, thin black stick limbs, simple clothes plus a cap, helmet, hat or backpack. Zombies are the same stick-figure style but with grey-green skin, wide ringed eyes with tiny pupils, drooping open mouths, tattered shirts and long arms stretched forward. ALL characters and zombies are male, no women, no girls, no dresses, no skirts, no long hair. Wide cinematic composition, high quality, no text, no watermark, no letters"
+  "uretim_tahmin_dk": 180,
+
+  "stil": "Original high-quality 2D animated survival adventure series. Cinematic cartoon illustration, beautifully hand-painted detailed backgrounds, soft cinematic lighting, realistic environmental shadows, slightly muted colors, clean thick dark outlines, professional animation composition. The main male survivor is an original minimalist stick-figure cartoon character with a perfectly round white head, expressive black eyes, simple mouth, dark red baseball cap, navy jacket, charcoal trousers and dark blue survival backpack. Maintain exactly the same face, head shape, body proportions, clothing, cap and backpack in every image. All human characters must be male. No female characters, no girls, no women. Zombies have recognizable grey-green and vivid green skin, frightening expressive eyes and tattered clothing. Cinematic locations, detailed environments, atmospheric lighting, expressive body language, professional storyboard quality, 16:9 landscape composition, no text, no watermark, no letters.",
+
+  "stil_kisa": "High quality original 2D cartoon animation, cinematic hand-painted background, thick clean dark outlines, soft dramatic lighting, muted cinematic color palette, original male stick-figure survivor with round white head, dark red baseball cap, navy jacket and dark blue backpack, consistent character identity, green and grey-green male zombies, detailed environment, expressive emotions, no text, no watermark.",
+
+  "kopya_esik": 12,
+  "kk_esik": 6,
+  "kk_tur": 2,
+  "kk_engel_orani": 0.35
 }
